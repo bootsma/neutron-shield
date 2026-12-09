@@ -1,0 +1,519 @@
+# Neutron Cross-Section Generator — Material Database Design
+
+> Hand-off document for implementation. Scope: the **material database** and **cross-section generation** layer (`xsgen`). The downstream flux solver is described only for context.
+
+---
+
+## 1. Big Picture
+
+We are building a simple 1D neutron shielding calculation for **spherical shells of different materials**, covering neutron energies from **~1e-5 eV to 1 GeV**. The system computes:
+
+- Neutron flux/fluence at the **outer surface of each layer**
+- **Average neutron flux within each layer**
+- (Future) **Activation** calculations using the in-layer flux spectra
+
+Pipeline:
+
+```
+materials.yaml ─┐
+                ├─► xsgen (this project) ─► xs_out/<material>.h5 ─► 1D multigroup flux solver ─► flux per layer
+data_sources.yaml┘                                                        (separate project)
+```
+
+`xsgen` responsibility: read material definitions + data-source config + energy range, and write **one cross-section file per material** containing multigroup data the solver needs.
+
+### Non-goals (for v1)
+- No transport solving in this package.
+- No activation/depletion calculation (but keep data needed for it: fine thermal groups, impurities, TSL, metadata).
+- No transport of secondary charged particles or photons. Secondary **neutrons** from every neutron-emitting reaction are kept in the transfer matrix (§7.4), but only as far as the evaluated libraries describe them (no in-house intranuclear-cascade model).
+
+---
+
+## 2. Design Principles
+
+1. **Material definitions are independent of the data source.** A material never knows whether data comes from ENDF/B-VIII, JENDL/HE, TENDL, etc.
+2. **Providers are split by data source, not by reaction type.** Reaction (total, elastic, capture…) is a parameter.
+3. **Canonical names everywhere, translated at the provider boundary** (reactions, thermal-scattering tables).
+4. **Fail loudly.** Unknown symbols, TSL names, provider types, energy-coverage gaps, or bad fractions raise errors. Any fallback (e.g. free gas instead of S(α,β)) is logged and recorded in output metadata.
+5. **Traceability.** Every output file records inputs, provider/library metadata, and a hash of the input files.
+6. **Store inputs as given; normalize/convert in code, in one place.**
+
+---
+
+## 3. Materials File (`materials.yaml`)
+
+Human-maintained, so **YAML** (comments allowed for provenance). JSON accepted with the same schema.
+
+### Schema
+
+```yaml
+materials:
+  <material_name>:                       # dict key = unique material name
+    density: {value: <float>, units: g/cm3}   # required, > 0; units g/cm3 or kg/m3
+    fraction_type: weight | atom         # required with composition; no default
+    temperature: 293.6                   # K, optional, default 293.6
+    composition:                         # key -> fraction (exactly one of composition / formula)
+      <Element or Nuclide>: <float>
+    impurities:                          # optional; ppm BY WEIGHT; for activation
+      <Element or Nuclide>: <float>
+    formula: "H2O"                       # alternative to composition; elements only, parentheses allowed
+                                         # ("Ca(OH)2"); atom basis, fraction_type omitted or "atom"
+    thermal_scattering:                  # optional; default = free gas
+      - {tsl: <canonical TSL name>, applies_to: <Element/Nuclide>, note: "..."}
+    source: "PNNL-15870 Rev1 ..."        # optional free text provenance
+```
+
+### Example
+
+```yaml
+materials:
+  water:
+    density: {value: 1.0, units: g/cm3}
+    fraction_type: weight
+    temperature: 293.6
+    composition: {H: 0.111894, O: 0.888106}
+    thermal_scattering:
+      - {tsl: H_in_H2O, applies_to: H}
+    source: "Stoichiometric H2O"
+
+  borated_poly_enriched:
+    density: {value: 1.04, units: g/cm3}
+    fraction_type: weight
+    composition:
+      H: 0.1369
+      C: 0.8131
+      B10: 0.0480      # ~96 wt% enriched boron
+      B11: 0.0020
+    thermal_scattering:
+      - {tsl: H_in_CH2, applies_to: H}
+
+  concrete_ordinary:
+    density: {value: 2.30, units: g/cm3}
+    fraction_type: weight
+    composition: {H: 0.0100, O: 0.5320, Si: 0.3370, Ca: 0.0440, Al: 0.0340, Na: 0.0290, Fe: 0.0140}
+    impurities: {Eu: 1.0, Co: 10.0}     # ppm by weight — PLACEHOLDERS
+    thermal_scattering:
+      - {tsl: H_in_H2O, applies_to: H, note: "bound-water approximation"}
+    source: "PNNL-15870 Rev1, Concrete Ordinary; impurities assumed"
+```
+
+### Key conventions
+
+- **Keys are element symbols (`Fe`) or GNDS nuclide names (`H1`, `B10`, `Fe56`, `Am242_m1`).** Z/A are derived in code (e.g. `openmc.data.ATOMIC_NUMBER`, `periodictable`), never stored.
+- **Element key** → expanded to natural isotopic abundance (`openmc.data.NATURAL_ABUNDANCE`) *unless* the provider holds elemental data for that element.
+- **Nuclide key** → used exactly as given; weight-fraction conversion uses the nuclide's own atomic mass.
+- **`fraction_type`**:
+  - `weight`: mass fractions.
+  - `atom`: atom/mole fractions (need not sum to 1; normalized).
+- **Impurities** are ppm by weight. Rule (implemented in one function, see §10 A5):
+  1. Convert the main `composition` to weight fractions (if `fraction_type: atom`) and normalize to 1.
+  2. Convert impurities to weight fractions: $w_k = \text{ppm}_k \times 10^{-6}$.
+  3. Scale main fractions by $(1 - \sum_k w_k)$, then add impurities. Final total = 1; density unchanged.
+  4. If an impurity element is already in `composition`, its impurity amount is **added** to it (log an info message). Element/nuclide clash rules still apply.
+- **YAML gotchas**: quote `"No"` (nobelium) or use `ruamel.yaml` (YAML 1.2); write floats as `1.0e6`; always `safe_load`.
+
+### Validation rules (on load; use `pydantic` or `__post_init__`)
+
+| Check | Action |
+|---|---|
+| Unknown element/nuclide symbol | Error |
+| Same element given as both element and nuclide (`B` and `B10`) | Error |
+| Fraction ≤ 0 | Error |
+| Sum of fractions deviates from 1 by > tolerance (weight type) | Warn (normalize) — tolerance configurable, e.g. 1e-3 |
+| Density ≤ 0 or unknown units | Error |
+| `composition` and `formula` both present (or neither) | Error |
+| `enrichment` key (dropped from v1: use nuclide keys in `composition`) | Error |
+| Unknown field, duplicate YAML key, or element without natural isotopes (e.g. Tc) | Error |
+| Unknown TSL name | Error |
+| TSL `applies_to` element/nuclide not in material | Error |
+
+### Conversions (single function: `Material.atom_densities()`)
+
+Weight → atom fraction:
+
+$$a_i = \frac{w_i/A_i}{\sum_j w_j/A_j}$$
+
+Atom density (atoms/b·cm, using $N_A \times 10^{-24}$):
+
+$$N_i = \frac{\rho\, w_i\, N_A}{A_i}\times10^{-24} \qquad\text{or}\qquad N_i = a_i\,\frac{\rho\,N_A}{\sum_j a_j A_j}\times10^{-24}$$
+
+Every provider receives only $N_i$ (per nuclide or per supported element).
+
+---
+
+## 4. Thermal Scattering (S(α,β))
+
+- Optional; **default free gas**. Required for good thermal spectra (matters for activation and capture gammas).
+- Stored as **canonical names** from a fixed `Enum` (`TSL`), based on ENDF/B-VIII naming.
+- A `TSL_REGISTRY` records which nuclides each table binds; each provider has its own translation map.
+
+```python
+class TSL(str, Enum):
+    H_IN_H2O = "H_in_H2O"; O_IN_H2O = "O_in_H2O"; H_IN_CH2 = "H_in_CH2"
+    D_IN_D2O = "D_in_D2O"; GRAPHITE = "Graphite"; BE_METAL = "Be"
+    H_IN_ZRH = "H_in_ZrH"; ZR_IN_ZRH = "Zr_in_ZrH"
+
+TSL_REGISTRY = {TSL.H_IN_H2O: TSLInfo(binds=("H1",), description="H in light water"), ...}
+OPENMC_TSL  = {TSL.H_IN_H2O: "c_H_in_H2O", TSL.H_IN_CH2: "c_H_in_CH2", TSL.GRAPHITE: "c_Graphite", ...}
+```
+
+- If a provider lacks a requested TSL → error by default; optional `allow_free_gas_fallback` flag logs a warning and records it in output metadata.
+- Provider selects nearest tabulated temperature and logs it.
+- **Note:** `periodictable`/Sears data are **bound-atom** values; ENDF-based data are **free-atom** unless S(α,β) applied. Providers must label which convention they use.
+- Concrete has no standard TSL; use `H_in_H2O` on H as a documented approximation.
+
+---
+
+## 5. Data Sources File (`data_sources.yaml`)
+
+```yaml
+providers:
+  - name: endf8
+    type: openmc_hdf5                 # registered key -> provider class
+    energy_range: [1.0e-5, 2.0e7]     # eV, [emin, emax)
+    params:
+      cross_sections_xml: /data/endfb-viii.0-hdf5/cross_sections.xml
+      temperature_interp: nearest
+  - name: jendl_he
+    type: ace
+    energy_range: [2.0e7, 1.0e9]
+    params:
+      path: /data/jendl-he-2007/ace
+
+options:
+  allow_free_gas_fallback: false
+  boundary_blend: none                # v1: only "none" (hard switch at boundary) supported
+```
+
+- `type` is a **registered short name**, not a Python import path (only registered classes can be constructed).
+- Composite coverage must span the requested energy range with **no gaps** and **no overlaps** (both are errors in v1). Ranges are half-open `[emin, emax)` so adjacent providers share a boundary value without overlapping.
+- At a library boundary (e.g. 20 MeV) the switch is hard; the discontinuity is logged and recorded in output metadata.
+
+### Recommended libraries
+| Range | Library | Access |
+|---|---|---|
+| 1e-5 eV – 20 MeV | ENDF/B-VIII.0 (+ TSL) | OpenMC HDF5 |
+| 20 MeV – 200 MeV | TENDL / LA150 | OpenMC HDF5 / ACE |
+| 20 MeV – 1 GeV (to 3 GeV) | JENDL/HE-2007 | ACE → `openmc.data.IncidentNeutron.from_ace()` |
+
+---
+
+## 6. Provider Architecture
+
+```python
+class Reaction(str, Enum):
+    TOTAL = "total"          # MT1
+    ELASTIC = "elastic"      # MT2
+    NONELASTIC = "nonelastic"# MT3
+    INELASTIC = "inelastic"  # MT4
+    CAPTURE = "capture"      # MT102 (n,gamma)
+    ABSORPTION = "absorption"# MT101 (disappearance) — NOT the same as capture
+
+class CrossSectionProvider(ABC):
+    def __init__(self, name, energy_range, **params): ...
+    @abstractmethod
+    def has(self, key: str) -> bool: ...                 # nuclide or element
+    @abstractmethod
+    def supported_reactions(self) -> set[Reaction]: ...
+    @abstractmethod
+    def micro(self, key, reaction, energy, temperature=293.6, tsl=None) -> np.ndarray: ...  # barns
+    def metadata(self) -> dict: ...                      # library, version, files
+
+    # Transfer data for §7.4 (optional; default raises NotImplementedError → error, or 2/(3A) fallback for mu_bar only)
+    def mu_bar(self, key, energy) -> np.ndarray: ...                     # elastic mean lab cosine
+    def neutron_reactions(self, key) -> list[int]: ...                   # MTs with an outgoing neutron
+    def neutron_emission(self, key, mt) -> "EmissionData": ...           # yield ν(E), distributions + frame, Q, AWR
+    def thermal_data(self, key, tsl, temperature) -> "ThermalData": ...  # S(α,β) or free-gas parameters
+
+@register("openmc_hdf5")  class OpenMCHDF5Provider(CrossSectionProvider): ...
+@register("ace")          class ACEProvider(CrossSectionProvider): ...
+# later: periodictable (thermal sanity checks), NCrystal
+
+class CompositeProvider:
+    # routes each energy point to the provider covering it; check_coverage(emin, emax)
+```
+
+- **Lazy load + cache** nuclide data (`functools.lru_cache`).
+- Each provider maps `Reaction` → MT numbers internally.
+- Above ~20 MeV, high-energy files lump most channels into MT5; providers report MT3 (nonelastic) and the MT5 neutron products, not MT101.
+- Elemental vs isotopic: `Material.atom_densities(provider)` asks `provider.has()` whether to expand an element.
+
+---
+
+## 7. `xsgen` CLI and Output
+
+```bash
+python -m xsgen materials.yaml --sources data_sources.yaml \
+    --emin 1e-5 --emax 1e9 --groups 100 --out xs_out/ [--materials water concrete_ordinary]
+```
+
+Produces `xs_out/<material_name>.h5` (HDF5 via `h5py`):
+
+| Dataset | Shape | Units | Meaning |
+|---|---|---|---|
+| `group_edges` | G+1 | eV | Group boundaries (ascending; group index 0 = lowest energy) |
+| `sigma_t` | G | 1/cm | Total macroscopic (uncorrected) |
+| `sigma_tr` | G | 1/cm | Transport-corrected total: Σ_t − Σ_s1 (see §7.2) |
+| `mu_bar` | G | — | Production-weighted mean lab cosine: Σ_s1,g / νΣ_s,g |
+| `sigma_s` | G | 1/cm | Reaction-count scattering out of group: elastic + every neutron-emitting reaction (= row sum of `scatter_matrix`) |
+| `sigma_a` | G | 1/cm | Σ_t − Σ_s: reactions with **no** outgoing neutron (capture, (n,p), (n,α)…; ≈ MT101 below 20 MeV) |
+| `scatter_matrix` | G×G | 1/cm | P0 reaction-count transfer Σ_s(g→g′), all neutron-emitting reactions |
+| `nu_scatter_matrix` | G×G | 1/cm | P0 neutron **production** matrix: each reaction weighted by its neutron yield ν(E); row sums may exceed `sigma_s` |
+| `nu_scatter_matrix_tc` | G×G | 1/cm | `nu_scatter_matrix` with transport correction on the diagonal: νΣ_s(g→g) − Σ_s1,g (may be negative, §7.2) |
+| `sigma_capture` | G | 1/cm | (n,γ) MT102, for capture-gamma/activation |
+| `sigma_nonelastic` | G | 1/cm | MT3 |
+| `nuclide_densities` | table | atoms/b·cm | Expanded N_i used, per provider energy range |
+
+Matrix index convention: `M[g, g′]` = transfer **from** group g **to** group g′, with the same ascending group order as `group_edges` (attribute `group_order = "ascending"`).
+
+`sigma_a` is well defined here because every neutron-emitting reaction is in the matrix. The solver uses Σ_t (or Σ_tr) for collisions and `nu_scatter_matrix` (or `nu_scatter_matrix_tc`) for the scattering source. The production matrix does **not** conserve particles ((n,2n) etc.); this is fine for a subcritical fixed-source problem.
+
+Attributes: material name, density, temperature (requested + used), TSL used (or "free gas"), weighting spectrum, group structure, scattering order (`P0`) and correction (`transport_corrected`), library boundaries, provider metadata, input-file SHA-256, code version, timestamp.
+
+### 7.1 Group collapse and the weighting spectrum
+
+The solver needs one cross section per energy group. The correct group value preserves the **reaction rate**, which depends on the flux shape inside the group:
+
+$$\Sigma_g = \frac{\int_g \Sigma(E)\,\phi(E)\,dE}{\int_g \phi(E)\,dE}$$
+
+φ(E) is what the solver is trying to find, so we substitute an assumed shape $w(E)$, the **weighting spectrum**. A wrong $w(E)$ biases group constants most in wide groups and groups containing resonances (where the real flux dips, i.e. self-shielding). Absorbers (¹⁰B, activation impurities) are the most sensitive.
+
+- Integrate on the **union of the nuclides' native energy grids** (plus group edges and library boundaries) using the library's lin-lin interpolation, so resolved resonances are captured exactly rather than sampled. A fixed fine log grid would alias narrow resonances (Fe, Na, Al, Co-59 at 132 eV, Eu).
+- Weighting options (config key `weighting`):
+  | Value | Shape | v1? |
+  |---|---|---|
+  | `1/E` (**default**) | φ ∝ 1/E; realistic in the epithermal slowing-down region | Yes |
+  | `flat` | constant; for testing | Yes |
+  | `file` | user-supplied tabulated φ(E) (e.g. solver output for recollapse) | Yes |
+  | `maxwell_1/E_source` | Maxwellian → 1/E → source shape (NJOY-style composite) | Later |
+- Planned improvement: run the solver, feed each layer's flux back via `file`, recollapse.
+- **Self-shielding is not modeled** beyond what the weighting provides; fine groups mitigate this. Infinitely-dilute group values overstate the total cross section in iron's resonance region (e.g. the 24 keV window), i.e. overstate attenuation in steel.
+
+### 7.2 Scattering order and transport correction
+
+v1 produces a **P0** (isotropic-in-lab) production matrix. Above ~1 MeV real scattering is strongly forward-peaked, so a pure P0 matrix **overestimates attenuation**. To compensate, v1 applies a **transport correction** using the first (P1) moment of the same transfer kernel:
+
+$$\Sigma_{s1,g} = \sum_{g'} \nu\Sigma_{s1}(g\to g'), \qquad \Sigma_{tr,g} = \Sigma_{t,g} - \Sigma_{s1,g}$$
+
+with the diagonal of `nu_scatter_matrix_tc` reduced by the same Σ_s1,g. The P1 moment is accumulated in the transfer engine (§7.4) by weighting each outgoing (E′, μ_lab) contribution with μ_lab, so it uses the **library angular distributions** for every reaction (elastic dominates; most inelastic/continuum emission is near-isotropic).
+
+For elastic scattering the lab cosine for CM cosine μ_cm and target mass ratio A is
+
+$$\mu_{lab} = \frac{1 + A\mu_{cm}}{\sqrt{A^2 + 2A\mu_{cm} + 1}}$$
+
+(the isotropic-CM approximation badly underestimates forward peaking at high energy and can make attenuation lengths in concrete far too short).
+
+**Fallback:** if a nuclide has no elastic angular data, use isotropic CM (μ̄_lab = 2/(3A)), log a warning, and list the nuclide in `mu_bar_fallback_nuclides`. Missing distributions for any **other** neutron-emitting reaction are an error.
+
+**Negative diagonals:** with ~7 groups/decade, hydrogenous materials have μ̄ ≈ 2/3 but only ~15–30 % of scatters stay in-group, so the corrected diagonal goes negative. This is standard and allowed; the affected groups are listed in attribute `negative_tc_diagonal_groups`.
+
+Both corrected and uncorrected quantities are written so the solver can choose (diffusion: $D_g = 1/(3\Sigma_{tr,g})$; S_N: use `sigma_tr` + `nu_scatter_matrix_tc`).
+
+### 7.3 Group structure
+
+- Default: **100 log-uniform groups** from `--emin` to `--emax`. Over 1e-5 eV – 1 GeV (14 decades) that is ~7 groups/decade, giving ~30 groups below 0.5 eV, adequate for thermal flux and later activation.
+- Custom edges can be read from a file (`--group-edges edges.txt`) to refine resonance regions or match a standard structure.
+- **Library boundaries are always group edges.** If a provider boundary (e.g. 20 MeV) is not already an edge, the nearest edge is moved onto it (logged), so no group mixes two libraries.
+
+### 7.4 Transfer matrices (route A: deterministic, from library distributions)
+
+Every neutron-emitting reaction goes into the matrix; only reactions with no outgoing neutron contribute to `sigma_a`. Implemented in the `transfer/` package and verified against OpenMC MGXS (§7.5).
+
+For reaction r of nuclide i, with outgoing-neutron distribution $p_r(E\to E',\mu)$ and yield $\nu_r(E)$:
+
+$$\nu\Sigma_{r,\ell}(g\to g') = \frac{\int_g w(E)\,N_i\,\sigma_r(E)\,\nu_r(E)\int_{g'}\!\int_{-1}^{1} P_\ell(\mu_{lab})\,p_r(E\to E',\mu)\,d\mu\,dE'\,dE}{\int_g w(E)\,dE}, \qquad \ell = 0, 1$$
+
+The reaction-count matrix is the same with ν_r = 1. ℓ = 0 gives the matrices; ℓ = 1 gives Σ_s1 for the transport correction.
+
+- **Incident-energy integral:** on the union grid (§7.1) plus the distribution's own tabulated incident energies; distributions are interpolated between incident energies as the library specifies.
+- **Outgoing integral:** exact CDF differences where the law allows (lab-frame tabular, discrete levels); otherwise Gauss–Legendre quadrature in (E′_cm, μ_cm) mapped to lab (E′, μ_lab).
+- Outgoing energy below `emin` goes into the lowest group (logged); above the incident group is only allowed in the thermal region.
+
+| Regime | Reactions | Library data (OpenMC / ACE law) | Method |
+|---|---|---|---|
+| Elastic above thermal cutoff | MT2 | f(μ_cm, E) | Two-body kinematics, target at rest: $E' = E\,\frac{A^2+2A\mu_{cm}+1}{(A+1)^2}$; quadrature over μ_cm |
+| Discrete inelastic | MT51–90 | Level (law 3) + angular dist. | Two-body kinematics with Q-value |
+| Continuum / multi-particle | MT91, 16, 17, 22, 28, …, 5 | Tabular (4), Maxwell/evaporation/Watt (7, 9, 11), Kalbach-Mann (44), correlated (61), N-body (66) | Lab frame: CDF binning. CM frame: quadrature → lab |
+| Thermal, unbound nuclide | MT2 below cutoff | AWR, temperature | Analytic free-gas kernel (target motion at T, includes upscatter) |
+| Thermal, TSL-bound nuclide | S(α,β) table | `openmc.data.ThermalScattering`: coherent elastic (Bragg edges, no energy change), incoherent elastic, incoherent inelastic (continuous or discrete-equiprobable) | Direct binning of the tabulated distributions (includes upscatter) |
+| Fission | MT18–21, 38 | — | Error in v1 (no fissile materials expected) |
+
+- **Thermal cutoff:** the TSL table's upper energy (~4–5 eV) for bound nuclides; 400 kT (≈10 eV at 293.6 K) for free gas, configurable.
+- **Total consistency with TSL:** below the TSL cutoff, σ_t = σ_TSL(E) + (σ_MT1 − σ_MT2); the tabulated MT1 is free-atom.
+- **Supported laws are explicit.** An unsupported law raises an error naming nuclide, MT, and law. Before implementing laws, `tools/law_inventory.py` lists (nuclide, MT, law, frame) for every nuclide in `examples/materials.yaml` for each provider; only laws that appear are implemented.
+- **Above 20 MeV** the same engine processes the ACE high-energy library (JENDL/HE MT5 neutron products, mostly laws 44/61), so secondary neutrons above 20 MeV are included as far as the evaluation describes them.
+
+Built-in self-checks (run on every material, failures are errors):
+- Row-sum normalization: $\sum_{g'}\nu\Sigma_r(g\to g') = \langle N\nu_r\sigma_r\rangle_g$ to 1e-6 relative (after the below-`emin` lumping).
+- No upscatter above the thermal cutoff group.
+- Mean outgoing energy of each reaction ≤ incident energy − Q (energy balance, with tolerance).
+
+### 7.5 Verification against OpenMC MGXS (route B as reference)
+
+Route A is verified against short OpenMC Monte Carlo runs that tally the same matrices directly (`openmc.mgxs`). These are tests, not part of the production pipeline.
+
+- **Like-for-like weighting:** an infinite-medium MC run produces its own flux spectrum, not w(E). Each reference run therefore also tallies a fine-group flux spectrum, and route A is re-collapsed with that spectrum (`weighting: file`) before comparing.
+- **Setup:** infinite homogeneous medium (reflective box), fixed source in the top groups (e.g. 14 MeV and a fission spectrum), library ≤ 20 MeV, 100-group structure; tallies `total`, `absorption`, `scatter matrix`, `nu-scatter matrix` (Legendre order 1), and fine-group flux.
+- **Test cases** (single nuclides isolate one law each; mixtures test the assembly):
+  | Case | Exercises |
+  |---|---|
+  | H1 free gas, then H1 with H_in_H2O (water) | Thermal kernels, upscatter, elastic kinematics |
+  | O16, C12 | Elastic angular data, discrete levels |
+  | Fe56 / natural Fe | Discrete + continuum inelastic, (n,2n) multiplicity |
+  | `concrete_ordinary` | Full assembly, TSL approximation |
+- **Pass criteria:** compared only where the MC relative standard error is < 2 %. Group cross sections and matrix row sums within 3 % or 3σ; matrix element-wise differences reported (heat map) with a looser tolerance for small elements. Marked `@pytest.mark.openmc` and skipped when the `openmc` executable or data are missing.
+
+---
+
+## 8. Suggested Package Layout
+
+```
+xsgen/
+  __init__.py
+  __main__.py          # CLI (argparse)
+  materials.py         # Material model, loading, validation, atom_densities()
+  tsl.py               # TSL enum, registry
+  reactions.py         # Reaction enum
+  providers/
+    base.py            # ABC, registry/@register, build_provider
+    composite.py
+    openmc_hdf5.py
+    ace.py
+  groups.py            # union grids, collapse, weighting
+  transfer/            # §7.4 route A
+    kinematics.py      # two-body elastic/level kinematics, CM→lab
+    laws.py            # outgoing-energy laws (3, 4, 7, 9, 11, 44, 61, 66 as needed)
+    thermal.py         # free-gas and S(α,β) kernels
+    matrix.py          # assemble P0/P1 reaction-count and production matrices, self-checks
+  output.py            # HDF5 writer + metadata
+tools/
+  law_inventory.py     # which (nuclide, MT, law, frame) the example materials need
+tests/
+  test_materials.py    # conversions, validation errors
+  test_tsl.py
+  test_composite.py    # coverage gaps/overlaps, routing
+  test_collapse.py     # constant sigma -> constant group value, etc.
+  test_kinematics.py   # analytic cases: H1 elastic uniform E′ in [0,E], μ̄_lab = 2/(3A), level thresholds
+  test_transfer.py     # row-sum normalization, no spurious upscatter, energy balance
+  test_vs_openmc.py    # §7.5 route-B comparison (@pytest.mark.openmc)
+  test_regression.py   # water at 0.0253 eV vs reference values
+examples/
+  materials.yaml
+  data_sources.yaml
+benchmarks/
+  openmc_mgxs_reference.py  # §7.5 reference runs (writes reference HDF5 used by test_vs_openmc)
+  quick_check.py            # §14 attenuation-length + sanity checks
+```
+
+Dependencies: `numpy`, `h5py`, `pydantic`, `ruamel.yaml` (or `PyYAML`), `openmc` (for `openmc.data`). Optional: `periodictable`, `NCrystal`.
+
+---
+
+## 9. Known Limitations / Decisions to Confirm with Physicist
+
+The build proceeds on the v1 assumptions in §10. These items are open for the physicist to confirm or override; each maps to a config option or a single function, so changes are small.
+
+1. **Transfer kernel (decided: route A, §7.4).** All neutron-emitting reactions, with energy/angle from library distributions; free-gas or S(α,β) thermal kernel. Verified against OpenMC MGXS (§7.5).
+2. **Secondary neutrons only as good as the library.** Above 20 MeV they come from the high-energy evaluation's MT5 neutron products; no in-house cascade model. Deep-penetration fluence at 100 MeV–1 GeV is therefore limited by JENDL/HE data quality. Open: what to do when a nuclide (e.g. impurities Eu, Co) has no high-energy data — error, omit above 20 MeV (logged), or a fallback library?
+3. **Transport correction is P1-level only.** A single transport-corrected P0 matrix is an approximation for very forward-peaked scattering. The engine already computes the P1 moment; writing full P1+ Legendre matrices is a small extension if the solver can use them. Negative corrected diagonals are allowed (§7.2) — confirm the solver tolerates them.
+4. **Solver interface**: solver uses Σ_t/Σ_tr with `nu_scatter_matrix(_tc)`, and must accept a non-conserving production matrix. Confirm group order (ascending, index 0 = lowest energy) and `M[from, to]` indexing match the solver.
+5. **Weighting spectrum** (1/E default) and **group structure** (100 log-uniform).
+6. **Library boundary at 20 MeV**: hard switch, logged.
+7. **Impurity values** in concrete/steel (Eu, Co, etc.) are placeholders; use measured values when available.
+8. **Validation**: results must be compared against Monte Carlo (PHITS/MCNP/FLUKA) or NCRP 144 attenuation lengths before use for safety decisions. Simple exponential attenuation with Σ_t is not acceptable for neutrons.
+
+---
+
+## 10. v1 Assumptions (build to these)
+
+Each assumption must be implemented as a **config option or isolated function** and recorded in the output file attributes.
+
+| # | Assumption | Where | How to change later |
+|---|---|---|---|
+| A1 | Weighting spectrum = 1/E | `groups.py`, config `weighting` | `flat`, `file`, later composite |
+| A2 | 100 log-uniform groups | CLI `--groups`, `--group-edges` | Custom edges file |
+| A3 | P0 production matrix from library distributions for all neutron-emitting reactions; free-gas / S(α,β) thermal kernel below cutoff | `transfer/` | P1+ matrices |
+| A4 | Transport correction from the P1 moment of the same kernel; elastic 2/(3A) fallback (logged); negative diagonals allowed | `transfer/matrix.py` | P1+ matrices |
+| A5 | Impurities: ppm by weight, main composition scaled by (1 − Σw_imp) | `materials.py` | Single function |
+| A6 | `sigma_a` = Σ_t − Σ_s (reactions with no outgoing neutron) | `output.py` | — |
+| A7 | Secondary neutrons only as described by the evaluated library (MT5 above 20 MeV); no cascade model | `transfer/` | Add model/other library |
+| A8 | Provider ranges: gaps and overlaps are errors; hard switch at boundaries; boundaries are group edges | `providers/composite.py`, `groups.py` | Add blending option |
+| A9 | Free gas unless TSL specified; missing TSL = error unless `allow_free_gas_fallback` | `tsl.py`, providers | Config flag |
+| A10 | Temperature 293.6 K default; nearest tabulated temperature used and logged | providers | Interpolation option |
+| A11 | Group collapse on the union of native energy grids (no fixed fine grid); infinitely dilute (no self-shielding) | `groups.py` | Bondarenko factors |
+
+## 11. Implementation Order
+
+1. `materials.py` + validation + `atom_densities()` with unit tests (no nuclear data needed).
+2. `reactions.py`, `tsl.py`.
+3. Provider base, registry, `OpenMCHDF5Provider`, `CompositeProvider` with coverage checks.
+4. Group collapse + HDF5 writer → end-to-end cross sections (no matrices yet) for ≤20 MeV.
+5. `tools/law_inventory.py` → fix the list of laws to implement.
+6. Transfer engine (§7.4), in this order, each with analytic unit tests: elastic (target at rest) + P1 → discrete inelastic → continuum laws + multiplicity → free-gas kernel → S(α,β) kernel.
+7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
+8. `ACEProvider` for JENDL/HE → extend cross sections and transfer matrices to 1 GeV.
+9. Regression tests and example files.
+10. Quick-check benchmark script (§14).
+
+## 12. Acceptance Criteria
+
+- Running the CLI on `examples/` produces one valid HDF5 per material with all datasets and metadata.
+- Invalid inputs (bad symbol, duplicate element/nuclide, unknown TSL/provider, coverage gap) raise clear errors.
+- Weight↔atom conversion and N_i match hand calculations for water and B₄C.
+- Water thermal (0.0253 eV) cross sections agree with OpenMC-computed reference within tolerance.
+- `sigma_s` equals row sums of `scatter_matrix`; `sigma_a` = `sigma_t` − `sigma_s` ≥ 0; `sigma_tr` = `sigma_t` − `mu_bar`·(row sums of `nu_scatter_matrix`); all cross sections and all elements of the uncorrected matrices non-negative (only the diagonal of `nu_scatter_matrix_tc` may be negative).
+- Transfer self-checks (§7.4) pass for every example material.
+- Route-B comparison (§7.5) passes for H1/water, O16, C12, Fe, and `concrete_ordinary` ≤ 20 MeV.
+- Collapse test: a constant σ(E) gives the same constant group values for any weighting.
+- Impurity test: adding 10 ppm Co to a material gives Co weight fraction 1.0e-5 and total fraction 1.
+- Every v1 assumption (§10) appears in the output file attributes.
+- μ̄ test: for H-1 at low energy, $\bar\mu_{lab}$ ≈ 2/3; for heavy nuclides at thermal energy, ≈ 0; for O-16 at 100 MeV, clearly > 2/(3A) (forward-peaked).
+- The quick-check script (§14) runs and reports an attenuation length.
+
+---
+
+## 13. Roadmap (after v1)
+
+Secondary neutrons are handled in v1 by route A (§7.4). Remaining planned improvements:
+
+| Item | Notes |
+|---|---|
+| P1+ Legendre matrices | Engine already integrates over μ_lab; add higher moments if the solver supports them |
+| Self-shielding (Bondarenko factors) | Mainly iron/steel resonance region |
+| Flux recollapse loop | Feed each layer's solver flux back via `weighting: file` |
+| `openmc_mgxs` as an optional production route | Already built as the §7.5 reference; could be exposed as a `transfer_method` option |
+| NJOY2016 GROUPR | Alternative deterministic reference if needed |
+
+---
+
+## 14. Quick-Check Benchmark (run before trusting any results)
+
+Goal: measure how far v1 is from reality on a case with a known answer. Script: `benchmarks/quick_check.py`.
+
+### Check 1 — High-energy attenuation length in concrete (main check)
+
+Reference: NCRP Report 144 equilibrium attenuation length for high-energy neutrons in ordinary concrete, **λ ≈ 117 g/cm²** (≈ 51 cm at 2.3 g/cm³).
+
+1. Generate xs for `concrete_ordinary` with v1.
+2. In the 1D solver, model a thick concrete sphere/slab (e.g. 0–400 cm) with a monoenergetic source in the top groups (e.g. 200 MeV, then 1 GeV).
+3. Tally total fluence (and dose using ICRP 116 coefficients) vs depth.
+4. Fit $\phi(x) \propto e^{-\rho x/\lambda}$ over the deep region (skip the first ~100 cm where the spectrum is still building up). For a sphere, fit $r^2\phi(r)$.
+5. Compare λ_v1 to 117 g/cm². Report ratio and the implied error at 1, 2, 3 m:
+   $$\text{error factor}(x) = \exp\!\left[\rho x\left(\frac{1}{\lambda_{v1}} - \frac{1}{117}\right)\right]$$
+
+Secondary neutrons are now included from the library, so λ_v1 should be much closer to 117 g/cm². Remaining differences point to the P0 + transport-correction approximation, high-energy library data quality/coverage (A7), or the hard 20 MeV switch.
+
+### Check 2 — Low-energy sanity check
+
+Source ~2 MeV (fission-like) in polyethylene or water (0–50 cm). Compare fluence vs depth against an OpenMC run of the same geometry (or published removal-cross-section values). Expect agreement within ~10–30%; larger differences point to a bug rather than physics simplification.
+
+### Check 3 — Proper benchmark (when time allows)
+
+Same spherical multi-shell geometry and source in **OpenMC** (≤ library range) or **PHITS/FLUKA** (full 1 GeV with cascade). Compare, per layer and per energy band (thermal, epithermal, fast, > 20 MeV):
+- outward fluence at each layer surface
+- average flux in each layer
+
+This gives the error map that sets priorities for the §13 roadmap.
+
+### Reporting
+The script writes a short table/CSV: case, λ or fluence ratio (v1/reference), and error factor at each depth. Keep results under version control alongside the xs files' input hash.

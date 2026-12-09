@@ -1,0 +1,43 @@
+# Example materials for xsgen (schema: xs_material_database_design.md §3)
+materials:
+  water:
+    density: {value: 1.0, units: g/cm3}
+    fraction_type: weight
+    temperature: 293.6
+    composition: {H: 0.111894, O: 0.888106}
+    thermal_scattering:
+      - {tsl: H_in_H2O, applies_to: H}
+      - {tsl: O_in_H2O, applies_to: O}
+    source: "Stoichiometric H2O"
+
+  polyethylene:
+    density: {value: 0.94, units: g/cm3}
+    formula: "CH2"
+    thermal_scattering:
+      - {tsl: H_in_CH2, applies_to: H}
+    source: "Stoichiometric (C2H4)n, HDPE density"
+
+  borated_poly_enriched:
+    density: {value: 1.04, units: g/cm3}
+    fraction_type: weight
+    composition:
+      H: 0.1369
+      C: 0.8131
+      B10: 0.0480      # ~96 wt% enriched boron
+      B11: 0.0020
+    thermal_scattering:
+      - {tsl: H_in_CH2, applies_to: H}
+
+  b4c:
+    density: {value: 2.52, units: g/cm3}
+    formula: "B4C"
+    source: "Stoichiometric B4C, natural boron"
+
+  concrete_ordinary:
+    density: {value: 2.30, units: g/cm3}
+    fraction_type: weight
+    composition: {H: 0.0100, O: 0.5320, Si: 0.3370, Ca: 0.0440, Al: 0.0340, Na: 0.0290, Fe: 0.0140}
+    impurities: {Eu: 1.0, Co: 10.0}     # ppm by weight -- PLACEHOLDERS
+    thermal_scattering:
+      - {tsl: H_in_H2O, applies_to: H, note: "bound-water approximation"}
+    source: "PNNL-15870 Rev1, Concrete Ordinary; impurities assumed"

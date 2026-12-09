@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xsgen"
+version = "0.1.0"
+description = "Multigroup neutron cross-section generator for 1D spherical shielding calculations"
+requires-python = ">=3.11"
+dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc"]
+
+[tool.setuptools.packages.find]
+include = ["xsgen*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "openmc: needs the openmc executable and nuclear data (route-B reference comparisons)",
+]
