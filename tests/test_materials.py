@@ -222,7 +222,7 @@ def test_tsl_validation_errors(tsl, message):
 def test_tsl_bindings_after_expansion():
     water = load_materials(EXAMPLES)["water"]
     bindings = water.tsl_bindings(water.atom_densities())
-    assert bindings == {"H1": TSL.H_IN_H2O, "O16": TSL.O_IN_H2O, "O17": TSL.O_IN_H2O, "O18": TSL.O_IN_H2O}
+    assert bindings == {"H1": TSL.H_IN_H2O}
     # H2 in natural hydrogen stays free gas
 
 

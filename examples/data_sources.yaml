@@ -1,0 +1,19 @@
+# Nuclear data providers for xsgen (schema: xs_material_database_design.md §5)
+# Install the library with scripts/download_nuclear_data.sh
+providers:
+  - name: endf8
+    type: openmc_hdf5
+    energy_range: [1.0e-5, 2.0e7]     # eV, [emin, emax)
+    params:
+      cross_sections_xml: ~/nuclear_data/endfb-viii.0-hdf5/cross_sections.xml
+      temperature_interp: nearest
+  # 20 MeV - 1 GeV: JENDL/HE ACE provider, design §11 step 8
+  # - name: jendl_he
+  #   type: ace
+  #   energy_range: [2.0e7, 1.0e9]
+  #   params:
+  #     path: ~/nuclear_data/jendl-he-2007/ace
+
+options:
+  allow_free_gas_fallback: false
+  boundary_blend: none

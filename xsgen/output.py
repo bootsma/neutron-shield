@@ -1,0 +1,101 @@
+"""HDF5 writer and provenance metadata (design §7, §2.5)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import h5py
+import numpy as np
+
+import xsgen
+from xsgen.generate import GroupResult
+
+#: v1 assumptions (§10) as implemented so far; every output file records them.
+ASSUMPTIONS: dict[str, str] = {
+    "A1": "weighting spectrum: see attribute 'weighting' (default 1/E)",
+    "A2": "group structure: see attribute 'group_structure'",
+    "A3": "transfer matrices: NOT YET GENERATED (design step 6)",
+    "A4": "transport correction: NOT YET APPLIED (design step 6)",
+    "A5": "impurities ppm by weight; main composition scaled by (1 - sum w_imp)",
+    "A6": "sigma_a = sigma_t - sigma_s: written with the transfer matrices (step 6)",
+    "A7": "secondary neutrons only as described by the evaluated library",
+    "A8": "provider ranges contiguous, no overlap; hard switch at boundaries, which are group edges",
+    "A9": "free gas unless TSL specified; missing TSL is an error unless allow_free_gas_fallback",
+    "A10": "temperature: nearest tabulated temperature (see provider metadata)",
+    "A11": "collapse on union of native energy grids (+ refinement points); infinitely dilute",
+}
+
+
+def sha256_file(path: str | Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def provenance(inputs: dict[str, str | Path | None]) -> dict[str, Any]:
+    """Input-file hashes, command line, code version and timestamp."""
+    return {
+        "input_sha256": {k: sha256_file(v) for k, v in inputs.items() if v is not None},
+        "input_paths": {k: str(Path(v).resolve()) for k, v in inputs.items() if v is not None},
+        "command": " ".join(sys.argv),
+        "xsgen_version": xsgen.__version__,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def write_group_xs(
+    path: str | Path,
+    result: GroupResult,
+    provider_metadata: dict[str, Any],
+    group_structure: str,
+    prov: dict[str, Any],
+) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    m = result.material
+    with h5py.File(path, "w") as f:
+        f.create_dataset("group_edges", data=result.edges).attrs["units"] = "eV"
+        for name, values in result.xs.items():
+            f.create_dataset(name, data=values).attrs["units"] = "1/cm"
+
+        nd = f.create_group("nuclide_densities")
+        nd.attrs["units"] = "atoms/(barn cm)"
+        for part in result.parts:
+            g = nd.create_group(part.provider)
+            g.attrs["energy_range_eV"] = np.array(part.energy_range)
+            keys = list(part.nuclide_densities)
+            g.create_dataset("nuclides", data=np.array(keys, dtype=h5py.string_dtype()))
+            g.create_dataset("density", data=np.array([part.nuclide_densities[k] for k in keys]))
+
+        a = f.attrs
+        a["material"] = m.name
+        a["density_g_cm3"] = m.density.g_per_cm3
+        a["temperature_requested_K"] = m.temperature
+        a["source"] = m.source or ""
+        a["material_definition"] = m.model_dump_json(exclude_none=True)
+        a["weight_fractions"] = json.dumps(m.weight_fractions())
+        a["tsl"] = json.dumps({p.provider: (p.tsl or "free gas") for p in result.parts})
+        a["tsl_free_gas_fallback"] = json.dumps({p.provider: p.tsl_fallbacks for p in result.parts if p.tsl_fallbacks})
+        a["weighting"] = json.dumps(result.weighting)
+        a["group_structure"] = group_structure
+        a["n_groups"] = len(result.edges) - 1
+        a["group_order"] = "ascending"
+        a["points_per_group_refinement"] = result.points_per_group
+        a["matrix_index_convention"] = "M[from_group, to_group]"
+        a["scattering_order"] = "none (matrices not yet generated)"
+        a["library_boundaries_eV"] = np.array(provider_metadata.get("boundaries_eV", []), dtype=float)
+        a["providers"] = json.dumps(provider_metadata)
+        a["assumptions"] = json.dumps(ASSUMPTIONS)
+        a["provenance"] = json.dumps(prov)
+        a["input_sha256"] = json.dumps(prov.get("input_sha256", {}))
+        a["xsgen_version"] = prov.get("xsgen_version", xsgen.__version__)
+        a["timestamp_utc"] = prov.get("timestamp_utc", "")
+        a["notes"] = json.dumps(result.notes)
+    return path

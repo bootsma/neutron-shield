@@ -260,6 +260,7 @@ Produces `xs_out/<material_name>.h5` (HDF5 via `h5py`):
 | `scatter_matrix` | G×G | 1/cm | P0 reaction-count transfer Σ_s(g→g′), all neutron-emitting reactions |
 | `nu_scatter_matrix` | G×G | 1/cm | P0 neutron **production** matrix: each reaction weighted by its neutron yield ν(E); row sums may exceed `sigma_s` |
 | `nu_scatter_matrix_tc` | G×G | 1/cm | `nu_scatter_matrix` with transport correction on the diagonal: νΣ_s(g→g) − Σ_s1,g (may be negative, §7.2) |
+| `sigma_elastic` | G | 1/cm | MT2, or bound thermal scattering (elastic + inelastic) where a TSL applies; `sigma_t` = `sigma_elastic` + `sigma_nonelastic` |
 | `sigma_capture` | G | 1/cm | (n,γ) MT102, for capture-gamma/activation |
 | `sigma_nonelastic` | G | 1/cm | MT3 |
 | `nuclide_densities` | table | atoms/b·cm | Expanded N_i used, per provider energy range |
@@ -278,13 +279,13 @@ $$\Sigma_g = \frac{\int_g \Sigma(E)\,\phi(E)\,dE}{\int_g \phi(E)\,dE}$$
 
 φ(E) is what the solver is trying to find, so we substitute an assumed shape $w(E)$, the **weighting spectrum**. A wrong $w(E)$ biases group constants most in wide groups and groups containing resonances (where the real flux dips, i.e. self-shielding). Absorbers (¹⁰B, activation impurities) are the most sensitive.
 
-- Integrate on the **union of the nuclides' native energy grids** (plus group edges and library boundaries) using the library's lin-lin interpolation, so resolved resonances are captured exactly rather than sampled. A fixed fine log grid would alias narrow resonances (Fe, Na, Al, Co-59 at 132 eV, Eu).
+- Integrate on the **union of the nuclides' native energy grids** (plus group edges and library boundaries) using the library's lin-lin interpolation, so resolved resonances are captured exactly rather than sampled. A fixed fine log grid would alias narrow resonances (Fe, Na, Al, Co-59 at 132 eV, Eu). Each weighting supplies a closed-form integral of (linear σ) × w per grid interval, so the collapse is exact for lin-lin data. `--points-per-group` (default 20) adds log-spaced points to bound the error for the few non-linear pieces (coherent-elastic Bragg tails).
 - Weighting options (config key `weighting`):
   | Value | Shape | v1? |
   |---|---|---|
   | `1/E` (**default**) | φ ∝ 1/E; realistic in the epithermal slowing-down region | Yes |
   | `flat` | constant; for testing | Yes |
-  | `file` | user-supplied tabulated φ(E) (e.g. solver output for recollapse) | Yes |
+  | `file` | user-supplied tabulated φ(E), two columns (E [eV], φ), lin-lin (e.g. solver output for recollapse) | Yes |
   | `maxwell_1/E_source` | Maxwellian → 1/E → source shape (NJOY-style composite) | Later |
 - Planned improvement: run the solver, feed each layer's flux back via `file`, recollapse.
 - **Self-shielding is not modeled** beyond what the weighting provides; fine groups mitigate this. Infinitely-dilute group values overstate the total cross section in iron's resonance region (e.g. the 24 keV window), i.e. overstate attenuation in steel.
@@ -341,6 +342,7 @@ The reaction-count matrix is the same with ν_r = 1. ℓ = 0 gives the matrices;
 - **Thermal cutoff:** the TSL table's upper energy (~4–5 eV) for bound nuclides; 400 kT (≈10 eV at 293.6 K) for free gas, configurable.
 - **Total consistency with TSL:** below the TSL cutoff, σ_t = σ_TSL(E) + (σ_MT1 − σ_MT2); the tabulated MT1 is free-atom.
 - **Supported laws are explicit.** An unsupported law raises an error naming nuclide, MT, and law. Before implementing laws, `tools/law_inventory.py` lists (nuclide, MT, law, frame) for every nuclide in `examples/materials.yaml` for each provider; only laws that appear are implemented.
+- **Inventory result (ENDF/B-VIII.0, example materials, 27 nuclides, 625 neutron distributions):** elastic two-body (CM); law 3 level inelastic (MT51–89, 472 distributions); law 4 continuous tabular, lab (Eu151 only); law 9 evaporation, CM (O18) and lab (C12, Na23, O17); law 44 Kalbach-Mann, CM (13 nuclides); law 61 correlated, CM (Fe, Co59, Eu153) and lab (Si); law 66 N-body, CM (H2 (n,2n)). No fission. TSL: `IncoherentElasticAE` (H_in_CH2) and continuous `IncoherentInelasticAE`. Laws 5, 7, 11, 12, 67 are not needed. ENDF/B-VIII.0 has **no liquid-water O table** (only `c_O_in_D2O`, `c_O_in_H2O_solid`); water O is free gas.
 - **Above 20 MeV** the same engine processes the ACE high-energy library (JENDL/HE MT5 neutron products, mostly laws 44/61), so secondary neutrons above 20 MeV are included as far as the evaluation describes them.
 
 Built-in self-checks (run on every material, failures are errors):
