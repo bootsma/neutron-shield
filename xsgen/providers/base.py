@@ -113,16 +113,8 @@ class CrossSectionProvider(ABC):
         """Native pointwise energy grid (eV) within the provider range, for exact group collapse (§7.1)."""
         raise NotImplementedError
 
-    # ---------------------------------------------------------------- transfer data (§7.4, later steps)
+    # ---------------------------------------------------------------- transfer data (§7.4)
 
-    def mu_bar(self, key: str, energy: np.ndarray) -> np.ndarray:
-        raise NotImplementedError
-
-    def neutron_reactions(self, key: str) -> list[int]:
-        raise NotImplementedError
-
-    def neutron_emission(self, key: str, mt: int) -> Any:
-        raise NotImplementedError
-
-    def thermal_data(self, key: str, tsl: TSL, temperature: float) -> Any:
-        raise NotImplementedError
+    def transfer_source(self, key: str, temperature: float = 293.6, tsl: TSL | None = None) -> Any:
+        """Secondary-neutron distributions for the transfer engine (xsgen.transfer.matrix.TransferSource)."""
+        raise ProviderError(f"provider '{self.name}' ({self.type_name}) cannot supply secondary-neutron distributions")

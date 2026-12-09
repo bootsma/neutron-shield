@@ -254,7 +254,7 @@ Produces `xs_out/<material_name>.h5` (HDF5 via `h5py`):
 | `group_edges` | G+1 | eV | Group boundaries (ascending; group index 0 = lowest energy) |
 | `sigma_t` | G | 1/cm | Total macroscopic (uncorrected) |
 | `sigma_tr` | G | 1/cm | Transport-corrected total: Σ_t − Σ_s1 (see §7.2) |
-| `mu_bar` | G | — | Production-weighted mean lab cosine: Σ_s1,g / νΣ_s,g |
+| `mu_bar` | G | — | Production-weighted mean lab cosine: Σ_s1,g / νΣ_s,g (`units` = "1") |
 | `sigma_s` | G | 1/cm | Reaction-count scattering out of group: elastic + every neutron-emitting reaction (= row sum of `scatter_matrix`) |
 | `sigma_a` | G | 1/cm | Σ_t − Σ_s: reactions with **no** outgoing neutron (capture, (n,p), (n,α)…; ≈ MT101 below 20 MeV) |
 | `scatter_matrix` | G×G | 1/cm | P0 reaction-count transfer Σ_s(g→g′), all neutron-emitting reactions |
@@ -326,8 +326,8 @@ $$\nu\Sigma_{r,\ell}(g\to g') = \frac{\int_g w(E)\,N_i\,\sigma_r(E)\,\nu_r(E)\in
 
 The reaction-count matrix is the same with ν_r = 1. ℓ = 0 gives the matrices; ℓ = 1 gives Σ_s1 for the transport correction.
 
-- **Incident-energy integral:** on the union grid (§7.1) plus the distribution's own tabulated incident energies; distributions are interpolated between incident energies as the library specifies.
-- **Outgoing integral:** exact CDF differences where the law allows (lab-frame tabular, discrete levels); otherwise Gauss–Legendre quadrature in (E′_cm, μ_cm) mapped to lab (E′, μ_lab).
+- **Incident-energy integral:** σ_r·ν_r·w is integrated exactly on the reaction's native lin-lin grid (plus group edges, weighting breakpoints, refinement points). The kernel p_r(E→g′) is smooth in E, so it is evaluated at incident nodes (group edges, 4 log points per group, the distribution's own incident energies) and interpolated linearly between nodes, never across a group edge. Distributions are interpolated between their incident energies the way OpenMC samples them (angular tables mixed linearly; laws 4/44/61 with unit-base scaling; thermal inelastic uses the nearer incident energy), so route A and route B describe the same physics.
+- **Outgoing integral:** E_lab is linear in μ_cm for fixed CM energy, so group masses are exact angular-CDF differences for two-body reactions and for each CM-energy node of a continuum (Gauss–Legendre in E′_cm, split at group edges). Lab-frame tabular spectra use exact CDF differences. The P1 moment only enters through Σ_s1,g, so each kernel returns the mean lab cosine (quadrature over μ_cm).
 - Outgoing energy below `emin` goes into the lowest group (logged); above the incident group is only allowed in the thermal region.
 
 | Regime | Reactions | Library data (OpenMC / ACE law) | Method |
@@ -339,16 +339,18 @@ The reaction-count matrix is the same with ν_r = 1. ℓ = 0 gives the matrices;
 | Thermal, TSL-bound nuclide | S(α,β) table | `openmc.data.ThermalScattering`: coherent elastic (Bragg edges, no energy change), incoherent elastic, incoherent inelastic (continuous or discrete-equiprobable) | Direct binning of the tabulated distributions (includes upscatter) |
 | Fission | MT18–21, 38 | — | Error in v1 (no fissile materials expected) |
 
-- **Thermal cutoff:** the TSL table's upper energy (~4–5 eV) for bound nuclides; 400 kT (≈10 eV at 293.6 K) for free gas, configurable.
+- **Thermal cutoff:** the TSL table's upper energy (H_in_H2O 10 eV, H_in_CH2 4.9 eV) for bound nuclides, free gas from there to 400 kT (≈10.1 eV at 293.6 K, `FREE_GAS_CUTOFF_KT` in `transfer/thermal.py`), target at rest above.
 - **Total consistency with TSL:** below the TSL cutoff, σ_t = σ_TSL(E) + (σ_MT1 − σ_MT2); the tabulated MT1 is free-atom.
 - **Supported laws are explicit.** An unsupported law raises an error naming nuclide, MT, and law. Before implementing laws, `tools/law_inventory.py` lists (nuclide, MT, law, frame) for every nuclide in `examples/materials.yaml` for each provider; only laws that appear are implemented.
 - **Inventory result (ENDF/B-VIII.0, example materials, 27 nuclides, 625 neutron distributions):** elastic two-body (CM); law 3 level inelastic (MT51–89, 472 distributions); law 4 continuous tabular, lab (Eu151 only); law 9 evaporation, CM (O18) and lab (C12, Na23, O17); law 44 Kalbach-Mann, CM (13 nuclides); law 61 correlated, CM (Fe, Co59, Eu153) and lab (Si); law 66 N-body, CM (H2 (n,2n)). No fission. TSL: `IncoherentElasticAE` (H_in_CH2) and continuous `IncoherentInelasticAE`. Laws 5, 7, 11, 12, 67 are not needed. ENDF/B-VIII.0 has **no liquid-water O table** (only `c_O_in_D2O`, `c_O_in_H2O_solid`); water O is free gas.
 - **Above 20 MeV** the same engine processes the ACE high-energy library (JENDL/HE MT5 neutron products, mostly laws 44/61), so secondary neutrons above 20 MeV are included as far as the evaluation describes them.
 
-Built-in self-checks (run on every material, failures are errors):
-- Row-sum normalization: $\sum_{g'}\nu\Sigma_r(g\to g') = \langle N\nu_r\sigma_r\rangle_g$ to 1e-6 relative (after the below-`emin` lumping).
-- No upscatter above the thermal cutoff group.
-- Mean outgoing energy of each reaction ≤ incident energy − Q (energy balance, with tolerance).
+Built-in self-checks (run on every material):
+- Every kernel is normalized to 1e-6 and non-negative at every node (error).
+- Scatter-matrix row sums equal σ_t − σ_a, where σ_a is collapsed independently from the reactions without an outgoing neutron, to 1e-4 relative (error). The residual (≤ ~5e-5, from non-lin-lin thermal cross sections and the step at the TSL upper energy integrated on different grids) is then removed by row renormalization; the largest deviation is written as `row_sum_max_relative_deviation`.
+- No upscatter from groups entirely above the thermal cutoff (error).
+- Energy balance ν·Ē′ ≤ E + Q (2 % of E tolerance) is a **warning** listed in `transfer_warnings`: it fails for evaluation reasons, e.g. Fe54/56/58 and Co59 MT91 just above threshold tabulate outgoing energies far above E + Q, and O18 MT17. The engine reproduces the library (and OpenMC's sampling) rather than correcting it.
+- MT5 neutron yields can be < 1 (e.g. Ca40, Fe56 below 20 MeV), so a `nu_scatter_matrix` row can be smaller than the `scatter_matrix` row. MT5 events count fully in `sigma_s`; the solver balance is unaffected because it uses Σ_t and the production matrix.
 
 ### 7.5 Verification against OpenMC MGXS (route B as reference)
 

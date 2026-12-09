@@ -123,11 +123,20 @@ class OpenMCHDF5Provider(CrossSectionProvider):
     def supported_reactions(self) -> set[Reaction]:
         return set(Reaction)
 
-    def _free_xs(self, key: str, mt: int, energy: np.ndarray, temperature: float) -> np.ndarray:
+    @staticmethod
+    def _no_neutron_mts(data: openmc.data.IncidentNeutron) -> list[int]:
+        """Non-redundant reactions without an outgoing neutron (their sum is ~MT101 below 20 MeV)."""
+        return [mt for mt, rx in sorted(data.reactions.items())
+                if mt != 2 and not rx.redundant and not any(p.particle == "neutron" for p in rx.products)]
+
+    def _free_xs(self, key: str, mt: int | None, energy: np.ndarray, temperature: float) -> np.ndarray:
         data = self._nuclide(key)
         t = self._temperature(data, temperature)
         grid = data.energy[t]
-        mts = [mt] if mt in data.reactions else data.get_reaction_components(mt)
+        if mt is None:
+            mts = self._no_neutron_mts(data)
+        else:
+            mts = [mt] if mt in data.reactions else data.get_reaction_components(mt)
         result = np.zeros_like(energy)
         for m in mts:
             xs = data.reactions[m].xs[t]
@@ -151,7 +160,7 @@ class OpenMCHDF5Provider(CrossSectionProvider):
 
     def micro(self, key, reaction, energy, temperature=293.6, tsl=None):
         energy = self._check_energies(energy)
-        mt = REACTION_MT[reaction]
+        mt = REACTION_MT.get(reaction)  # None: NO_NEUTRON_OUT
         xs = self._free_xs(key, mt, energy, temperature)
         if tsl is None or reaction not in (Reaction.ELASTIC, Reaction.TOTAL):
             return xs
@@ -176,6 +185,20 @@ class OpenMCHDF5Provider(CrossSectionProvider):
                 extra.append(getattr(el, "bragg_edges", getattr(el, "x", np.array([]))))
             grid = np.union1d(grid, np.concatenate(extra))
         return grid[(grid >= self.emin) & (grid <= self.emax)]
+
+    def transfer_source(self, key, temperature=293.6, tsl=None):
+        from xsgen.transfer.matrix import TransferSource
+
+        data = self._nuclide(key)
+        label = self._temperature(data, temperature)
+        kT = float(data.kTs[data.temperatures.index(label)])
+        src = TransferSource(key=key, data=data, label=label, kT=kT)
+        if tsl is not None:
+            table = self._thermal_table(tsl)
+            if key not in table.nuclides:
+                raise ProviderError(f"TSL '{tsl.value}' does not apply to '{key}' (binds {table.nuclides})")
+            src.tsl, src.table, src.table_label = tsl, table, self._temperature(table, temperature)
+        return src
 
     def metadata(self) -> dict[str, Any]:
         return {

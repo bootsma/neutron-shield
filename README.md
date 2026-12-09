@@ -34,9 +34,10 @@ executable and nuclear data, and are skipped otherwise.
 
 - [x] Step 1–2: materials (loading, validation, conversions, impurities), TSL and reaction enums
 - [x] Step 3: providers (OpenMC HDF5, composite with coverage checks, data_sources.yaml)
-- [x] Step 4: exact group collapse, HDF5 writer, CLI (cross sections only, no matrices yet)
+- [x] Step 4: exact group collapse, HDF5 writer, CLI
 - [x] Step 5: law inventory (`python tools/law_inventory.py examples/materials.yaml --sources examples/data_sources.yaml`)
-- [ ] Step 6+: transfer engine — see design §11
+- [x] Step 6: transfer engine — P0 scatter/production matrices, transport correction, free-gas and S(α,β) kernels (`--no-matrices` for cross sections only)
+- [ ] Step 7+: OpenMC MGXS reference tests, JENDL/HE above 20 MeV — see design §11
 
 ## Usage
 

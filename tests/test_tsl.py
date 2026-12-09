@@ -24,6 +24,6 @@ def test_tsl_from_canonical_string():
 
 
 def test_reaction_mt_map_complete():
-    assert set(REACTION_MT) == set(Reaction)
+    assert set(REACTION_MT) == set(Reaction) - {Reaction.NO_NEUTRON_OUT}  # no single MT
     assert REACTION_MT[Reaction.CAPTURE] == 102
     assert REACTION_MT[Reaction.ABSORPTION] == 101

@@ -15,14 +15,17 @@ import numpy as np
 import xsgen
 from xsgen.generate import GroupResult
 
-#: v1 assumptions (§10) as implemented so far; every output file records them.
+#: v1 assumptions (§10); every output file records them.
 ASSUMPTIONS: dict[str, str] = {
     "A1": "weighting spectrum: see attribute 'weighting' (default 1/E)",
     "A2": "group structure: see attribute 'group_structure'",
-    "A3": "transfer matrices: NOT YET GENERATED (design step 6)",
-    "A4": "transport correction: NOT YET APPLIED (design step 6)",
+    "A3": "P0 matrices from library distributions for all neutron-emitting reactions; free-gas "
+          "kernel below 400 kT and S(alpha,beta) below the TSL upper energy; target at rest above",
+    "A4": "transport correction from the P1 moment of the same kernels (diagonal of "
+          "nu_scatter_matrix_tc); isotropic-CM elastic fallback listed in mu_bar_fallback_nuclides; "
+          "negative corrected diagonals allowed (negative_tc_diagonal_groups)",
     "A5": "impurities ppm by weight; main composition scaled by (1 - sum w_imp)",
-    "A6": "sigma_a = sigma_t - sigma_s: written with the transfer matrices (step 6)",
+    "A6": "sigma_a = sigma_t - sigma_s = reactions with no outgoing neutron",
     "A7": "secondary neutrons only as described by the evaluated library",
     "A8": "provider ranges contiguous, no overlap; hard switch at boundaries, which are group edges",
     "A9": "free gas unless TSL specified; missing TSL is an error unless allow_free_gas_fallback",
@@ -63,7 +66,11 @@ def write_group_xs(
     with h5py.File(path, "w") as f:
         f.create_dataset("group_edges", data=result.edges).attrs["units"] = "eV"
         for name, values in result.xs.items():
-            f.create_dataset(name, data=values).attrs["units"] = "1/cm"
+            f.create_dataset(name, data=values).attrs["units"] = "1" if name == "mu_bar" else "1/cm"
+        for name, values in result.matrices.items():
+            ds = f.create_dataset(name, data=values, compression="gzip")
+            ds.attrs["units"] = "1/cm"
+            ds.attrs["index"] = "[from_group, to_group]"
 
         nd = f.create_group("nuclide_densities")
         nd.attrs["units"] = "atoms/(barn cm)"
@@ -89,7 +96,17 @@ def write_group_xs(
         a["group_order"] = "ascending"
         a["points_per_group_refinement"] = result.points_per_group
         a["matrix_index_convention"] = "M[from_group, to_group]"
-        a["scattering_order"] = "none (matrices not yet generated)"
+        if result.matrices:
+            ti = result.transfer_info
+            a["scattering_order"] = "P0"
+            a["scattering_correction"] = "transport_corrected"
+            a["thermal_cutoff_eV"] = ti["thermal_cutoff_eV"]
+            a["negative_tc_diagonal_groups"] = np.array(ti["negative_tc_diagonal_groups"], dtype=int)
+            a["mu_bar_fallback_nuclides"] = json.dumps(ti["mu_bar_fallback_nuclides"])
+            a["row_sum_max_relative_deviation"] = ti["row_sum_max_relative_deviation"]
+            a["transfer_warnings"] = json.dumps(ti["warnings"])
+        else:
+            a["scattering_order"] = "none (cross sections only)"
         a["library_boundaries_eV"] = np.array(provider_metadata.get("boundaries_eV", []), dtype=float)
         a["providers"] = json.dumps(provider_metadata)
         a["assumptions"] = json.dumps(ASSUMPTIONS)

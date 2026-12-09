@@ -10,9 +10,10 @@ class Reaction(str, Enum):
     INELASTIC = "inelastic"    # MT4
     CAPTURE = "capture"        # MT102 (n,gamma)
     ABSORPTION = "absorption"  # MT101 (disappearance) -- NOT the same as capture
+    NO_NEUTRON_OUT = "no_neutron_out"  # sum of all reactions without an outgoing neutron (no single MT)
 
 
-#: ENDF MT number for each canonical reaction.
+#: ENDF MT number for each canonical reaction that has one.
 REACTION_MT: dict[Reaction, int] = {
     Reaction.TOTAL: 1,
     Reaction.ELASTIC: 2,

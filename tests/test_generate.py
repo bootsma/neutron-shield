@@ -67,7 +67,7 @@ def test_end_to_end_consistency():
     c = composite()
     edges = prepare_edges(log_uniform_edges(1e-5, 1e9, 100), c)
     assert 2e7 in edges
-    r = generate_group_xs(WATER, c, edges, InverseEWeighting())
+    r = generate_group_xs(WATER, c, edges, InverseEWeighting(), matrices=False)
     np.testing.assert_allclose(r.xs["sigma_t"], r.xs["sigma_elastic"] + r.xs["sigma_nonelastic"], rtol=1e-12)
     assert (r.xs["sigma_capture"] <= r.xs["sigma_nonelastic"] * (1 + 1e-12)).all()
     assert [p.provider for p in r.parts] == ["lo", "hi"]
@@ -79,7 +79,7 @@ def test_macroscopic_equals_sum_n_sigma():
     m = Material.model_validate({"name": "o", "density": {"value": 1.0, "units": "g/cm3"},
                                  "fraction_type": "weight", "composition": {"O16": 1.0}})
     edges = log_uniform_edges(1e-5, 2e7, 10)
-    r = generate_group_xs(m, c, edges, FlatWeighting(), points_per_group=0)
+    r = generate_group_xs(m, c, edges, FlatWeighting(), points_per_group=0, matrices=False)
     n = m.atom_densities()["O16"]
     # capture 1/sqrt(E) collapsed with flat weighting on the provider's lin-lin grid
     p = c.providers[0]
@@ -93,15 +93,15 @@ def test_tsl_missing_is_error_unless_fallback():
     c = composite(tsl=())
     edges = prepare_edges(log_uniform_edges(1e-5, 1e9, 20), c)
     with pytest.raises(ProviderError, match="lacks TSL 'H_in_H2O'"):
-        generate_group_xs(WATER, c, edges, InverseEWeighting())
-    r = generate_group_xs(WATER, c, edges, InverseEWeighting(), allow_free_gas_fallback=True)
+        generate_group_xs(WATER, c, edges, InverseEWeighting(), matrices=False)
+    r = generate_group_xs(WATER, c, edges, InverseEWeighting(), allow_free_gas_fallback=True, matrices=False)
     assert r.parts[0].tsl_fallbacks == ["H1"]
 
 
 def test_tsl_changes_only_low_energy_groups():
     edges = prepare_edges(log_uniform_edges(1e-5, 1e9, 50), composite())
-    bound = generate_group_xs(WATER, composite(), edges, InverseEWeighting())
-    free = generate_group_xs(WATER, composite(tsl=()), edges, InverseEWeighting(), allow_free_gas_fallback=True)
+    bound = generate_group_xs(WATER, composite(), edges, InverseEWeighting(), matrices=False)
+    free = generate_group_xs(WATER, composite(tsl=()), edges, InverseEWeighting(), allow_free_gas_fallback=True, matrices=False)
     hi = edges[:-1] >= 2e7
     np.testing.assert_allclose(bound.xs["sigma_t"][hi], free.xs["sigma_t"][hi])
     assert (bound.xs["sigma_t"][~hi] > free.xs["sigma_t"][~hi]).all()  # synthetic TSL applies at all E < 2e7
@@ -110,7 +110,7 @@ def test_tsl_changes_only_low_energy_groups():
 def test_missing_nuclide_in_provider():
     c = CompositeProvider([TableProvider("lo", (1e-5, 2e7), keys={"H1", "H2"})])
     with pytest.raises(ProviderError, match="no data for.*O16"):
-        generate_group_xs(WATER, c, log_uniform_edges(1e-5, 2e7, 5), InverseEWeighting())
+        generate_group_xs(WATER, c, log_uniform_edges(1e-5, 2e7, 5), InverseEWeighting(), matrices=False)
 
 
 def test_edges_outside_coverage():
@@ -149,7 +149,7 @@ def test_cli_writes_hdf5(tmp_path, table_type):
         "  - {name: hi, type: table_test, energy_range: [2.0e7, 1.0e9]}\n"
     )
     out = tmp_path / "xs"
-    assert main([str(mats), "--sources", str(ds), "--out", str(out), "--groups", "40"]) == 0
+    assert main([str(mats), "--sources", str(ds), "--out", str(out), "--groups", "40", "--no-matrices"]) == 0
     assert sorted(p.name for p in out.iterdir()) == ["steel.h5", "water.h5"]
 
     with h5py.File(out / "steel.h5") as f:
@@ -175,8 +175,10 @@ def test_cli_subset_and_errors(tmp_path, table_type, capsys):
     mats.write_text("materials:\n  o:\n    density: {value: 1.0, units: g/cm3}\n    formula: O2\n")
     ds = tmp_path / "ds.yaml"
     ds.write_text("providers:\n  - {name: lo, type: table_test, energy_range: [1.0e-5, 2.0e7]}\n")
-    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--materials", "nope"]) == 1
+    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--materials", "nope", "--no-matrices"]) == 1
     assert "unknown materials" in capsys.readouterr().err
-    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--emax", "1e9"]) == 1
+    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--emax", "1e9", "--no-matrices"]) == 1
     assert "not covered" in capsys.readouterr().err
-    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--groups", "8"]) == 0
+    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--groups", "8", "--no-matrices"]) == 0
+    assert main([str(mats), "--sources", str(ds), "--out", str(tmp_path), "--groups", "8"]) == 1
+    assert "cannot supply secondary-neutron distributions" in capsys.readouterr().err

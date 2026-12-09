@@ -1,7 +1,8 @@
-"""Material -> multigroup cross sections (design §7, step 4: no transfer matrices yet)."""
+"""Material -> multigroup cross sections and transfer matrices (design §7)."""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,6 +14,8 @@ from xsgen.materials import Material
 from xsgen.providers.base import CrossSectionProvider, ProviderError
 from xsgen.providers.composite import CompositeProvider
 from xsgen.reactions import Reaction
+from xsgen.transfer.matrix import MicroTransfer, nuclide_transfer, upscatter_violations
+from xsgen.transfer.tables import TransferError
 from xsgen.tsl import TSL
 
 log = logging.getLogger(__name__)
@@ -24,6 +27,12 @@ GROUP_REACTIONS: dict[str, Reaction] = {
     "sigma_nonelastic": Reaction.NONELASTIC,
     "sigma_capture": Reaction.CAPTURE,
 }
+
+#: Collapsed only when transfer matrices are generated: sigma_a = sigma_t - sigma_s (A6).
+NO_NEUTRON_OUT = "sigma_no_neutron_out"
+
+#: Matrix row sums must match sigma_t - sigma_a to this relative tolerance before renormalization.
+ROW_SUM_RTOL = 1e-4
 
 #: TSL data are only requested from providers whose range starts below this energy.
 TSL_PROVIDER_EMIN_LIMIT = 100.0  # eV
@@ -50,6 +59,8 @@ class GroupResult:
     weighting: dict[str, Any]
     points_per_group: int
     notes: list[str] = field(default_factory=list)
+    matrices: dict[str, np.ndarray] = field(default_factory=dict)
+    transfer_info: dict[str, Any] = field(default_factory=dict)
 
 
 def prepare_edges(edges: np.ndarray, composite: CompositeProvider) -> np.ndarray:
@@ -83,14 +94,24 @@ def generate_group_xs(
     weighting: Weighting,
     allow_free_gas_fallback: bool = False,
     points_per_group: int = 20,
+    matrices: bool = True,
+    transfer_cache: dict | None = None,
 ) -> GroupResult:
-    """Collapse the material's macroscopic cross sections (1/cm) to groups.
+    """Collapse the material's macroscopic cross sections (1/cm) to groups, and with
+    ``matrices`` build the P0 transfer matrices and transport correction (§7.2, §7.4).
 
     ``edges`` should come from ``prepare_edges`` so library boundaries are group edges.
+    ``transfer_cache`` (any dict) reuses per-nuclide matrices across materials.
     """
     edges = validate_edges(edges)
     n_groups = len(edges) - 1
-    num = {name: np.zeros(n_groups) for name in GROUP_REACTIONS}
+    reactions = dict(GROUP_REACTIONS)
+    if matrices:
+        reactions[NO_NEUTRON_OUT] = Reaction.NO_NEUTRON_OUT
+    num = {name: np.zeros(n_groups) for name in reactions}
+    acc = {"count": np.zeros((n_groups, n_groups)), "prod": np.zeros((n_groups, n_groups)), "s1": np.zeros(n_groups)}
+    info: dict[str, Any] = {"thermal_cutoff_eV": 0.0, "mu_bar_fallback_nuclides": [], "warnings": []}
+    cache = transfer_cache if transfer_cache is not None else {}
     den = np.zeros(n_groups)
     parts: list[ProviderPart] = []
     refinement = refine_grid(edges, points_per_group)
@@ -110,13 +131,23 @@ def generate_group_xs(
         grid = np.unique(np.concatenate(pieces))
         grid = grid[(grid >= lo) & (grid <= hi)]
 
-        macro = np.zeros((len(GROUP_REACTIONS), grid.size))
+        macro = np.zeros((len(reactions), grid.size))
         for key, n in densities.items():
-            for i, reaction in enumerate(GROUP_REACTIONS.values()):
+            if matrices:  # first, so a provider without distributions fails with a clear message
+                micro = _micro_transfer(p, key, temperature, tsl.get(key), edges, weighting, lo, hi,
+                                        refinement, points_per_group, cache)
+                acc["count"] += n * micro.count
+                acc["prod"] += n * micro.prod
+                acc["s1"] += n * micro.s1
+                info["thermal_cutoff_eV"] = max(info["thermal_cutoff_eV"], micro.thermal_cutoff)
+                if micro.mu_bar_fallback:
+                    info["mu_bar_fallback_nuclides"].append(f"{p.name}:{key}")
+                info["warnings"] += micro.warnings
+            for i, reaction in enumerate(reactions.values()):
                 macro[i] += n * p.micro(key, reaction, grid, temperature, tsl.get(key))
 
         part_num, part_den = collapse_sums(grid, macro, edges, weighting)
-        for i, name in enumerate(GROUP_REACTIONS):
+        for i, name in enumerate(reactions):
             num[name] += part_num[i]
         den += part_den
         parts.append(ProviderPart(p.name, (lo, hi), densities, {k: v.value for k, v in tsl.items()},
@@ -126,8 +157,65 @@ def generate_group_xs(
 
     if not (den > 0).all():
         raise ProviderError(f"material '{material.name}': some groups received no weight")
-    xs = {name: num[name] / den for name in GROUP_REACTIONS}
+    xs = {name: num[name] / den for name in reactions}
     for name, values in xs.items():
         if (values < 0).any():
             raise ProviderError(f"material '{material.name}': negative {name} in groups {np.where(values < 0)[0]}")
-    return GroupResult(material, edges, xs, parts, weighting.metadata(), points_per_group)
+    result = GroupResult(material, edges, xs, parts, weighting.metadata(), points_per_group)
+    if matrices:
+        _finish_matrices(result, acc, den, info)
+    return result
+
+
+def _micro_transfer(p, key, temperature, tsl, edges, weighting, lo, hi, refinement, points_per_group, cache):
+    cache_key = (p.name, key, temperature, tsl, lo, hi, edges.tobytes(),
+                 json.dumps(weighting.metadata(), sort_keys=True), points_per_group)
+    if cache_key not in cache:
+        src = p.transfer_source(key, temperature, tsl)
+        try:
+            cache[cache_key] = nuclide_transfer(src, edges, weighting, lo, hi, refinement)
+        except TransferError as e:
+            raise ProviderError(f"provider '{p.name}', {key}: {e}") from None
+    micro: MicroTransfer = cache[cache_key]
+    return micro
+
+
+def _finish_matrices(result: GroupResult, acc: dict, den: np.ndarray, info: dict) -> None:
+    """Macroscopic matrices, self-checks and derived quantities (§7, §7.2, §7.4)."""
+    name, edges, xs = result.material.name, result.edges, result.xs
+    count, prod, s1 = acc["count"] / den[:, None], acc["prod"] / den[:, None], acc["s1"] / den
+
+    if (count < -1e-12 * count.max()).any() or (prod < -1e-12 * prod.max()).any():
+        raise ProviderError(f"material '{name}': negative transfer matrix elements")
+    up = upscatter_violations(count, edges, info["thermal_cutoff_eV"])
+    if up:
+        raise ProviderError(f"material '{name}': upscatter above the thermal cutoff "
+                            f"({info['thermal_cutoff_eV']:.4g} eV) in groups {up}")
+
+    sigma_a = xs.pop(NO_NEUTRON_OUT)
+    sigma_s = xs["sigma_t"] - sigma_a
+    rows = count.sum(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dev = np.where(sigma_s > 0, rows / sigma_s - 1, 0.0)
+    worst = int(np.argmax(np.abs(dev)))
+    if abs(dev[worst]) > ROW_SUM_RTOL:
+        raise ProviderError(
+            f"material '{name}': scatter matrix row sum differs from sigma_t - sigma_a by "
+            f"{dev[worst]:.3g} (relative) in group {worst} [{edges[worst]:.4g}, {edges[worst + 1]:.4g}] eV"
+        )
+    # Remove the residual (non-lin-lin thermal cross sections integrated on different grids).
+    scale = np.where(rows > 0, sigma_s / np.where(rows > 0, rows, 1.0), 1.0)
+    count, prod, s1 = count * scale[:, None], prod * scale[:, None], s1 * scale
+
+    nu_sigma_s = prod.sum(axis=1)
+    mu_bar = np.where(nu_sigma_s > 0, s1 / np.where(nu_sigma_s > 0, nu_sigma_s, 1.0), 0.0)
+    tc = prod.copy()
+    tc[np.diag_indices_from(tc)] -= s1
+    xs["sigma_s"] = sigma_s
+    xs["sigma_a"] = sigma_a
+    xs["sigma_tr"] = xs["sigma_t"] - s1
+    xs["mu_bar"] = mu_bar
+    result.matrices = {"scatter_matrix": count, "nu_scatter_matrix": prod, "nu_scatter_matrix_tc": tc}
+    info["negative_tc_diagonal_groups"] = [int(g) for g in np.where(np.diag(tc) < 0)[0]]
+    info["row_sum_max_relative_deviation"] = float(abs(dev[worst]))
+    result.transfer_info = info
