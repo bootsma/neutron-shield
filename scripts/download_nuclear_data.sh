@@ -12,6 +12,11 @@
 #   endfb-viii.0-hdf5   ENDF/B-VIII.0, OpenMC HDF5 format (NJOY 2016.68), from https://openmc.org/data/
 #                       Incident neutron (250, 293.6, 600, 900, 1200, 2500 K), thermal scattering,
 #                       photoatomic and atomic relaxation data. ~3.4 GB download.
+#   JENDL-HE-2007       JENDL/HE-2007 (20 MeV - 3 GeV), ENDF-6 only. NOT downloaded here: the JAEA
+#                       server blocks scripted downloads. Fetch
+#                       https://wwwndc.jaea.go.jp/ftpnd/ftp/JENDL/jendl-he2007n.tar.gz in a browser,
+#                       extract it into DEST_DIR, then build jendl-he2007-hdf5/ with
+#                       python -I scripts/process_jendl_he.py   (needs njoy2016 from conda-forge)
 set -euo pipefail
 
 KEEP_ARCHIVE=0

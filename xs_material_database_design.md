@@ -175,14 +175,15 @@ providers:
       cross_sections_xml: /data/endfb-viii.0-hdf5/cross_sections.xml
       temperature_interp: nearest
   - name: jendl_he
-    type: ace
+    type: openmc_hdf5                 # JENDL/HE-2007 processed by scripts/process_jendl_he.py
     energy_range: [2.0e7, 1.0e9]
     params:
-      path: /data/jendl-he-2007/ace
+      cross_sections_xml: /data/jendl-he2007-hdf5/cross_sections.xml
 
 options:
   allow_free_gas_fallback: false
   boundary_blend: none                # v1: only "none" (hard switch at boundary) supported
+  missing_nuclide_data: error         # or drop: renormalize natural elements / drop the rest in that provider's range
 ```
 
 - `type` is a **registered short name**, not a Python import path (only registered classes can be constructed).
@@ -194,7 +195,7 @@ options:
 |---|---|---|
 | 1e-5 eV – 20 MeV | ENDF/B-VIII.0 (+ TSL) | OpenMC HDF5 |
 | 20 MeV – 200 MeV | TENDL / LA150 | OpenMC HDF5 / ACE |
-| 20 MeV – 1 GeV (to 3 GeV) | JENDL/HE-2007 | ACE → `openmc.data.IncidentNeutron.from_ace()` |
+| 20 MeV – 1 GeV (to 3 GeV) | JENDL/HE-2007 | ENDF-6 only → NJOY (`IncidentNeutron.from_njoy`) → OpenMC HDF5 (`scripts/process_jendl_he.py`) |
 
 ---
 
@@ -226,7 +227,7 @@ class CrossSectionProvider(ABC):
     def thermal_data(self, key, tsl, temperature) -> "ThermalData": ...  # S(α,β) or free-gas parameters
 
 @register("openmc_hdf5")  class OpenMCHDF5Provider(CrossSectionProvider): ...
-@register("ace")          class ACEProvider(CrossSectionProvider): ...
+# (no ACE provider: high-energy libraries are processed to OpenMC HDF5, §11 step 8)
 # later: periodictable (thermal sanity checks), NCrystal
 
 class CompositeProvider:
@@ -343,7 +344,7 @@ The reaction-count matrix is the same with ν_r = 1. ℓ = 0 gives the matrices;
 - **Total consistency with TSL:** below the TSL cutoff, σ_t = σ_TSL(E) + (σ_MT1 − σ_MT2); the tabulated MT1 is free-atom.
 - **Supported laws are explicit.** An unsupported law raises an error naming nuclide, MT, and law. Before implementing laws, `tools/law_inventory.py` lists (nuclide, MT, law, frame) for every nuclide in `examples/materials.yaml` for each provider; only laws that appear are implemented.
 - **Inventory result (ENDF/B-VIII.0, example materials, 27 nuclides, 625 neutron distributions):** elastic two-body (CM); law 3 level inelastic (MT51–89, 472 distributions); law 4 continuous tabular, lab (Eu151 only); law 9 evaporation, CM (O18) and lab (C12, Na23, O17); law 44 Kalbach-Mann, CM (13 nuclides); law 61 correlated, CM (Fe, Co59, Eu153) and lab (Si); law 66 N-body, CM (H2 (n,2n)). No fission. TSL: `IncoherentElasticAE` (H_in_CH2) and continuous `IncoherentInelasticAE`. Laws 5, 7, 11, 12, 67 are not needed. ENDF/B-VIII.0 has **no liquid-water O table** (only `c_O_in_D2O`, `c_O_in_H2O_solid`); water O is free gas.
-- **Above 20 MeV** the same engine processes the ACE high-energy library (JENDL/HE MT5 neutron products, mostly laws 44/61), so secondary neutrons above 20 MeV are included as far as the evaluation describes them.
+- **Above 20 MeV** the same engine processes the high-energy library (JENDL/HE MT5 neutron products, law 61 in the lab; CM law 61 and laws 4/9 for MT16–91), so secondary neutrons above 20 MeV are included as far as the evaluation describes them.
 
 Built-in self-checks (run on every material):
 - Every kernel is normalized to 1e-6 and non-negative at every node (error).
@@ -383,7 +384,6 @@ xsgen/
     base.py            # ABC, registry/@register, build_provider
     composite.py
     openmc_hdf5.py
-    ace.py
   groups.py            # union grids, collapse, weighting
   transfer/            # §7.4 route A
     kinematics.py      # two-body elastic/level kinematics, CM→lab
@@ -419,7 +419,7 @@ Dependencies: `numpy`, `h5py`, `pydantic`, `ruamel.yaml` (or `PyYAML`), `openmc`
 The build proceeds on the v1 assumptions in §10. These items are open for the physicist to confirm or override; each maps to a config option or a single function, so changes are small.
 
 1. **Transfer kernel (decided: route A, §7.4).** All neutron-emitting reactions, with energy/angle from library distributions; free-gas or S(α,β) thermal kernel. Verified against OpenMC MGXS (§7.5).
-2. **Secondary neutrons only as good as the library.** Above 20 MeV they come from the high-energy evaluation's MT5 neutron products; no in-house cascade model. Deep-penetration fluence at 100 MeV–1 GeV is therefore limited by JENDL/HE data quality. Open: what to do when a nuclide (e.g. impurities Eu, Co) has no high-energy data — error, omit above 20 MeV (logged), or a fallback library?
+2. **Secondary neutrons only as good as the library.** Above 20 MeV they come from the high-energy evaluation's MT5 neutron products; no in-house cascade model. Deep-penetration fluence at 100 MeV–1 GeV is therefore limited by JENDL/HE data quality. Decided: `options.missing_nuclide_data` — `error` (default) stops the run; `drop` renormalizes natural elements over the isotopes the high-energy library has and drops the rest above 20 MeV, recorded in the output. (Co59 is in JENDL/HE; Eu is not.)
 3. **Transport correction is P1-level only.** A single transport-corrected P0 matrix is an approximation for very forward-peaked scattering. The engine already computes the P1 moment; writing full P1+ Legendre matrices is a small extension if the solver can use them. Negative corrected diagonals are allowed (§7.2) — confirm the solver tolerates them.
 4. **Solver interface**: solver uses Σ_t/Σ_tr with `nu_scatter_matrix(_tc)`, and must accept a non-conserving production matrix. Confirm group order (ascending, index 0 = lowest energy) and `M[from, to]` indexing match the solver.
 5. **Weighting spectrum** (1/E default) and **group structure** (100 log-uniform).
@@ -456,7 +456,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 5. `tools/law_inventory.py` → fix the list of laws to implement.
 6. Transfer engine (§7.4), in this order, each with analytic unit tests: elastic (target at rest) + P1 → discrete inelastic → continuum laws + multiplicity → free-gas kernel → S(α,β) kernel.
 7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
-8. `ACEProvider` for JENDL/HE → extend cross sections and transfer matrices to 1 GeV.
+8. ✅ JENDL/HE-2007 → extend cross sections and transfer matrices to 1 GeV. Done without an ACE provider: the ENDF-6 files are processed by NJOY to OpenMC HDF5 (`scripts/process_jendl_he.py`; H1's LAW 7 MT201 neutrons converted to lab law 61 on MT5) and read by a second `openmc_hdf5` provider (`examples/data_sources_1gev.yaml`). The law inventory above 20 MeV needs no new laws (elastic, 3, 4, 9, 61 CM/lab). Missing nuclides (H2, O17, O18, B, Eu) follow `options.missing_nuclide_data` (error | drop, recorded in output and REPORT.md).
 9. Regression tests and example files.
 10. Quick-check benchmark script (§14).
 

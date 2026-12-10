@@ -255,6 +255,39 @@ class Material(BaseModel):
                 result[key] = result.get(key, 0.0) + n
         return result
 
+    def available_atom_densities(self, provider: ElementalDataSource) -> tuple[dict[str, float], list[str]]:
+        """Atom densities restricted to what ``provider`` has (options.missing_nuclide_data: drop).
+
+        A natural element whose isotopes the provider only partly has keeps its atom density,
+        shared among the isotopes present in proportion to their natural abundances
+        (renormalized). An explicit nuclide, or an element with none of its isotopes in the
+        provider, is dropped. Returns (densities, one note per adjustment).
+        """
+        rho = self.density.g_per_cm3
+        result: dict[str, float] = {}
+        notes: list[str] = []
+        for key, w in self.weight_fractions().items():
+            n = rho * w * N_A_BARN / molar_mass(key)
+            if provider.has(key):
+                result[key] = result.get(key, 0.0) + n
+                continue
+            if not is_element(key):
+                notes.append(f"dropped {key} (weight fraction {w:.4g}): no data")
+                continue
+            isotopes = natural_isotopes(key)
+            present = [(nuc, a) for nuc, a in isotopes if provider.has(nuc)]
+            if not present:
+                notes.append(f"dropped {key} (weight fraction {w:.4g}): no data for any of its isotopes")
+                continue
+            kept = sum(a for _, a in present)
+            if kept < 1.0 - 1e-9:
+                missing = [nuc for nuc, _ in isotopes if not provider.has(nuc)]
+                notes.append(f"{key}: no data for {', '.join(missing)} (natural atom fraction {1 - kept:.3g}); "
+                             f"{key} atoms shared among {', '.join(nuc for nuc, _ in present)}")
+            for nuc, a in present:
+                result[nuc] = result.get(nuc, 0.0) + n * a / kept
+        return result, notes
+
     def atom_fractions(self, provider: ElementalDataSource | None = None) -> dict[str, float]:
         n = self.atom_densities(provider)
         total = sum(n.values())

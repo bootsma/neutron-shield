@@ -1,0 +1,27 @@
+# Nuclear data providers for xsgen, 1e-5 eV - 1 GeV (schema: xs_material_database_design.md §5)
+# Install the library with scripts/download_nuclear_data.sh
+#
+# Path params (names ending in path/_dir/_xml/_file) accept ${VAR}, ${VAR:-default} and ~,
+# and relative paths are resolved against this file's directory. Set NUCLEAR_DATA_DIR to
+# use a library elsewhere (another disk, a network share); the default is a nuclear_data
+# folder next to the repository (../../nuclear_data from this file).
+providers:
+  - name: endf8
+    type: openmc_hdf5
+    energy_range: [1.0e-5, 2.0e7]     # eV, [emin, emax)
+    params:
+      cross_sections_xml: ${NUCLEAR_DATA_DIR:-../../nuclear_data}/endfb-viii.0-hdf5/cross_sections.xml
+      temperature_interp: nearest
+  # JENDL/HE-2007 (ENDF-6 only) processed to OpenMC HDF5 by scripts/process_jendl_he.py.
+  # 20 MeV is a hard switch and a forced group edge (A8).
+  - name: jendl_he
+    type: openmc_hdf5
+    energy_range: [2.0e7, 1.0e9]
+    params:
+      cross_sections_xml: ${NUCLEAR_DATA_DIR:-../../nuclear_data}/jendl-he2007-hdf5/cross_sections.xml
+      temperature_interp: nearest
+
+options:
+  allow_free_gas_fallback: false
+  boundary_blend: none
+  missing_nuclide_data: drop        # renormalize natural elements / drop nuclides JENDL/HE lacks, above 20 MeV only (recorded in output)

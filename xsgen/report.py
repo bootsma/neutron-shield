@@ -46,6 +46,10 @@ def material_checks(r: GroupResult) -> list[Check]:
     def add(name, ok, detail, fail="FAIL"):
         out.append(Check(name, "PASS" if ok else fail, detail))
 
+    adj = [f"{p.provider}: {n}" for p in r.parts for n in p.composition_notes]
+    out.append(Check("Nuclide coverage", "WARN" if adj else "PASS",
+                     f"{len(adj)} composition adjustment(s) for missing data (missing_nuclide_data: drop; listed below)"
+                     if adj else "every provider has every nuclide"))
     neg = [k for k, v in xs.items() if k != "mu_bar" and (v < 0).any()]
     add("Cross sections non-negative", not neg, "all >= 0" if not neg else f"negative: {neg}")
     d = _rel(xs["sigma_elastic"] + xs["sigma_nonelastic"], xs["sigma_t"])
@@ -258,6 +262,10 @@ def write_report(
             a(_table(["Nuclide", "N (atoms/b·cm)", "TSL"],
                      [[k, f"{n:.6e}", part.tsl.get(k, "")] for k, n in part.nuclide_densities.items()]) + "\n")
         a("</details>\n")
+        adj = [(p.provider, p.energy_range, n) for p in r.parts for n in p.composition_notes]
+        if adj:
+            a("Composition adjustments for missing nuclear data (only within that provider's energy range):\n")
+            a("\n".join(f"- {prov} [{_g(rng[0])}, {_g(rng[1])}] eV: {n}" for prov, rng, n in adj) + "\n")
         if r.matrices and r.transfer_info["warnings"]:
             a("<details><summary>Library energy-balance warnings</summary>\n")
             a("\n".join(f"- {w}" for w in r.transfer_info["warnings"]) + "\n")

@@ -12,11 +12,12 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 
 ## Remaining implementation steps (design §11)
 
-- [ ] Step 8: high-energy provider (JENDL/HE ACE) and transfer matrices 20 MeV–1 GeV
+- [x] Step 8: high-energy provider (JENDL/HE-2007 via NJOY → OpenMC HDF5) and transfer matrices 20 MeV–1 GeV
 - [ ] Step 9: regression tests and example files
 - [ ] Step 10: quick-check attenuation benchmark (design §14)
 
 ## Open questions (design §9)
 
-- [ ] Eu/Co impurities: no data above 20 MeV in some libraries; policy to decide
+- [x] Eu/Co impurities: no data above 20 MeV in some libraries — `options.missing_nuclide_data` (error | drop)
+- [ ] Optional: TENDL as a 20–200 MeV provider for B10/B11/Eu (JENDL/HE has no boron; B4C loses 80 % of its atoms above 20 MeV with `drop`)
 - [ ] Solver interface: confirm group order, negative transport-corrected diagonals and non-conserving production matrix

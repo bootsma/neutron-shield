@@ -31,6 +31,8 @@ ASSUMPTIONS: dict[str, str] = {
     "A9": "free gas unless TSL specified; missing TSL is an error unless allow_free_gas_fallback",
     "A10": "temperature: nearest tabulated temperature (see provider metadata)",
     "A11": "collapse on union of native energy grids (+ refinement points); infinitely dilute",
+    "A12": "missing nuclide in a needed provider: error, or (drop) natural elements renormalized over the "
+           "isotopes present and other nuclides dropped within that provider's range; see composition_adjustments",
 }
 
 
@@ -118,6 +120,10 @@ def write_group_xs(
             a["scattering_order"] = "none (cross sections only)"
         a["library_boundaries_eV"] = np.array(provider_metadata.get("boundaries_eV", []), dtype=float)
         a["providers"] = json.dumps(provider_metadata)
+        a["missing_nuclide_data"] = provider_metadata.get("missing_nuclide_data", "error")
+        # {provider: [note, ...]}: renormalized natural elements / dropped nuclides (policy "drop")
+        a["composition_adjustments"] = json.dumps({p.provider: p.composition_notes
+                                                   for p in result.parts if p.composition_notes})
         a["assumptions"] = json.dumps(ASSUMPTIONS)
         a["provenance"] = json.dumps(prov)
         a["input_sha256"] = json.dumps(prov.get("input_sha256", {}))

@@ -34,6 +34,13 @@ class Options(BaseModel):
 
     allow_free_gas_fallback: bool = False
     boundary_blend: Literal["none"] = "none"  # v1: hard switch only (A8)
+    # What to do when a provider covering part of the requested range lacks a nuclide a
+    # material needs (e.g. JENDL/HE-2007 above 20 MeV has no H2, O17, O18, B, Eu):
+    #   error: stop before any computation, listing every missing nuclide (default).
+    #   drop:  in that provider's range only, share a natural element among the isotopes the
+    #          provider has (renormalized abundances) and drop explicit nuclides / elements it
+    #          has no isotope of. Every adjustment is recorded in the HDF5 and REPORT.md.
+    missing_nuclide_data: Literal["error", "drop"] = "error"
 
 
 class DataSources(BaseModel):
@@ -60,7 +67,7 @@ class DataSources(BaseModel):
         from xsgen.providers.composite import CompositeProvider
 
         providers = [build_provider(p.name, p.type, p.energy_range, self.resolved_params(p)) for p in self.providers]
-        return CompositeProvider(providers)
+        return CompositeProvider(providers, missing_nuclide_data=self.options.missing_nuclide_data)
 
     def resolved_params(self, spec: ProviderSpec) -> dict[str, Any]:
         """Params with path-like values expanded (${VAR:-default}, ~) and made absolute

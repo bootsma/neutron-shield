@@ -21,7 +21,8 @@ class CompositeProvider:
     top energy goes to the last provider. Each boundary is a hard switch.
     """
 
-    def __init__(self, providers: list[CrossSectionProvider]):
+    def __init__(self, providers: list[CrossSectionProvider], missing_nuclide_data: str = "error"):
+        self.missing_nuclide_data = missing_nuclide_data
         if not providers:
             raise ProviderError("CompositeProvider needs at least one provider")
         self.providers = sorted(providers, key=lambda p: p.emin)
@@ -103,4 +104,5 @@ class CompositeProvider:
             "providers": [p.metadata() for p in self.providers],
             "boundaries_eV": self.boundaries(),
             "boundary_blend": "none",
+            "missing_nuclide_data": self.missing_nuclide_data,
         }

@@ -7,7 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
-from xsgen.generate import generate_group_xs, prepare_edges
+from xsgen.generate import check_nuclide_coverage, generate_group_xs, prepare_edges
 from xsgen.groups import GroupError, log_uniform_edges, make_weighting, read_group_edges
 from xsgen.materials import DEFAULT_WEIGHT_TOLERANCE, MaterialError, load_materials
 from xsgen.output import provenance, write_group_xs
@@ -64,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
             edges = log_uniform_edges(emin, emax, args.groups)
             structure = f"log-uniform {args.groups} groups [{emin:g}, {emax:g}] eV"
         edges = prepare_edges(edges, composite)
+        check_nuclide_coverage(materials, composite, edges)
         weighting = make_weighting(args.weighting, args.weighting_file)
 
         prov = provenance({
@@ -86,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             "Transfer matrices": "no (--no-matrices)" if args.no_matrices else "P0 + transport correction",
             "allow_free_gas_fallback": sources.options.allow_free_gas_fallback,
             "boundary_blend": sources.options.boundary_blend,
+            "missing_nuclide_data": sources.options.missing_nuclide_data,
         }
         report = write_report(args.out / args.report, results, composite.metadata(), structure, prov, settings)
         print(f"report: {report}")

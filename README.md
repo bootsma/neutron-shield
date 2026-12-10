@@ -59,7 +59,8 @@ python tools/mgxs_compare.py --cases water fe --particles 50000 --csv cmp/   # d
 - [x] Step 5: law inventory (`python tools/law_inventory.py examples/materials.yaml --sources examples/data_sources.yaml`)
 - [x] Step 6: transfer engine — P0 scatter/production matrices, transport correction, free-gas and S(α,β) kernels (`--no-matrices` for cross sections only)
 - [x] Step 7: OpenMC Monte Carlo reference comparisons for H1, water, O16, C12, Fe, concrete (all pass)
-- [ ] Step 8+: JENDL/HE above 20 MeV, regression tests, quick-check — see design §11
+- [x] Step 8: JENDL/HE-2007 above 20 MeV to 1 GeV (`scripts/process_jendl_he.py`, `examples/data_sources_1gev.yaml`, `options.missing_nuclide_data`)
+- [ ] Step 9+: regression tests, quick-check — see design §11
 
 Transfer matrices are computed in parallel over nuclides (`-j`, default all CPUs). With
 many processes, set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` to avoid BLAS oversubscription.

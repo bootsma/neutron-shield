@@ -51,6 +51,7 @@ class ProviderPart:
     tsl: dict[str, str]
     tsl_fallbacks: list[str]
     grid_points: int
+    composition_notes: list[str] = field(default_factory=list)  # missing_nuclide_data: drop
 
 
 @dataclass
@@ -70,6 +71,32 @@ def prepare_edges(edges: np.ndarray, composite: CompositeProvider) -> np.ndarray
     edges = validate_edges(edges)
     composite.check_coverage(edges[0], edges[-1])
     return force_boundaries(edges, composite.boundaries())
+
+
+def check_nuclide_coverage(materials: dict[str, Material], composite: CompositeProvider, edges: np.ndarray) -> None:
+    """Fail before any computation when a provider covering part of [edges[0], edges[-1]]
+    lacks a nuclide some material needs (options.missing_nuclide_data = "error"). With "drop",
+    fail only when a material would be left with no nuclides in some provider's range."""
+    problems = []
+    for p in composite.providers_for(edges[0], edges[-1]):
+        missing: dict[str, list[str]] = {}
+        for name, material in materials.items():
+            if composite.missing_nuclide_data == "drop":
+                if not material.available_atom_densities(p)[0]:
+                    problems.append(f"provider '{p.name}': material '{name}' has no nuclide with data")
+                continue
+            for key in material.atom_densities(p):
+                if not p.has(key):
+                    missing.setdefault(key, []).append(name)
+        if missing:
+            problems.append(f"provider '{p.name}' [{p.emin:.4g}, {p.emax:.4g}) eV has no data for "
+                            + "; ".join(f"{k} (in {', '.join(v)})" for k, v in sorted(missing.items())))
+    if problems:
+        raise ProviderError(
+            "missing nuclear data (options.missing_nuclide_data: error):\n  " + "\n  ".join(problems)
+            + "\nRemove these nuclides from the materials, lower --emax below the provider's range, "
+              "add a provider that has them, or set options.missing_nuclide_data: drop."
+        )
 
 
 def _resolve_tsl(
@@ -124,7 +151,15 @@ def generate_group_xs(
 
     for p in composite.providers_for(edges[0], edges[-1]):
         lo, hi = max(edges[0], p.emin), min(edges[-1], p.emax)
-        densities = material.atom_densities(p)
+        notes: list[str] = []
+        if composite.missing_nuclide_data == "drop":
+            densities, notes = material.available_atom_densities(p)
+            for note in notes:
+                log.warning("material '%s', provider '%s': %s", material.name, p.name, note)
+            if not densities:
+                raise ProviderError(f"provider '{p.name}' has no data for any nuclide of material '{material.name}'")
+        else:
+            densities = material.atom_densities(p)
         missing = [k for k in densities if not p.has(k)]
         if missing:
             raise ProviderError(f"provider '{p.name}' has no data for {missing} (material '{material.name}')")
@@ -159,7 +194,7 @@ def generate_group_xs(
             num[name] += part_num[i]
         den += part_den
         parts.append(ProviderPart(p.name, (lo, hi), densities, {k: v.value for k, v in tsl.items()},
-                                  fallbacks, int(grid.size)))
+                                  fallbacks, int(grid.size), notes))
         log.info("material '%s': provider '%s' [%.4g, %.4g] eV, %d nuclides, %d grid points",
                  material.name, p.name, lo, hi, len(densities), grid.size)
 

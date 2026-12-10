@@ -157,6 +157,47 @@ cross sections, and
 oxygen in water is a free gas. A requested but missing table is an error unless
 `allow_free_gas_fallback` (A9).
 
+**Above 20 MeV: JENDL/HE-2007.** `examples/data_sources_1gev.yaml` adds a second
+`openmc_hdf5` provider, `jendl_he`, for [20 MeV, 1 GeV) (ENDF/B-VIII.0 stays below
+20 MeV; the switch is a hard, forced group edge, A8):
+
+```bash
+python -m xsgen examples/materials.yaml --sources examples/data_sources_1gev.yaml --emax 1e9 --out out_1gev
+```
+
+JENDL/HE-2007 (20 MeV–3 GeV, 105 nuclides) is published only as ENDF-6, so
+`scripts/process_jendl_he.py` runs NJOY 2016 (reconr, broadr, acer, via
+`openmc.data.IncidentNeutron.from_njoy`) at 293.6 K and writes OpenMC HDF5 plus a
+`cross_sections.xml` (no separate ACE provider type is needed). The download must be
+done in a browser (the JAEA server blocks scripted downloads; see the script header).
+Two files need care, handled by the script:
+
+- Co59 has a non-ASCII byte in its MF1 text (replaced by a space);
+- H1 gives its MT5 neutrons (pion production, above ~270 MeV) in MT201 with ENDF
+  LAW 7 (lab angle, then E′ per angle), which ACER cannot process and OpenMC cannot
+  store in HDF5. The script strips MT201–210 before NJOY, rebuilds MT5 from MF3 on
+  the NJOY grid, converts the LAW 7 table exactly to an equivalent lab-frame law 61
+  table (P(E′) = ∫p(μ)f(E′|μ)dμ, p(μ|E′) = p(μ)f(E′|μ)/P(E′) on the file's nodes) and
+  attaches it with yield σ₂₀₁/σ₅. Between 20 MeV and ~270 MeV hydrogen is pure elastic.
+
+Above 20 MeV JENDL/HE puts all non-elastic channels in MT5 (MT4, MT101, MT102 are
+~0 there), so Σ_a above 20 MeV is the small part of MT5 without neutrons and the
+nonelastic cross section is essentially MT5.
+
+**Missing nuclides** (`options.missing_nuclide_data`). JENDL/HE-2007 has no H2,
+O17, O18, B or Eu. With `error` (default) the run stops before any computation and
+lists every missing nuclide and the materials using it. With `drop` (used in
+`data_sources_1gev.yaml`), only within the provider that lacks them:
+
+- a natural element keeps its atom density, shared among the isotopes the provider
+  has in renormalized natural proportions (H → H1, O → O16);
+- an explicit nuclide (B10, B11) or an element with none of its isotopes (B, Eu) is
+  dropped, which under-estimates attenuation above 20 MeV — negligible for ppm
+  impurities, but B4C loses 80 % of its atoms there.
+
+Every adjustment is logged, stored per provider in the HDF5 attribute
+`composition_adjustments`, and listed in `REPORT.md` (check "Nuclide coverage": WARN).
+
 ## 3 Group collapse
 
 Group constants preserve reaction rates for the assumed flux w(E):
@@ -248,6 +289,15 @@ node is binned exactly in angle as above.
 MT5 yields can be < 1 (e.g. ⁴⁰Ca), so a production row can be smaller than the
 count row. MT5 events count fully in Σ_s; the solver's neutron balance is
 unaffected because it uses Σ_t and the production matrix.
+
+**Above 20 MeV (JENDL/HE-2007).** `tools/law_inventory.py` with
+`examples/data_sources_1gev.yaml` finds only laws the engine already has: elastic,
+3 (level data from the base evaluation, zero cross section above 20 MeV), 4 and 9
+(C, O isotopes), 61 in CM (MT16–91, 16 nuclides) and 61 in the lab (MT5, all
+nuclides; H1's LAW 7 is converted to this form during processing). An unlisted law
+is still an error. Neutrons emitted below 20 MeV by a reaction above 20 MeV are
+binned into the lower groups like any other outgoing energy: the transfer rows of
+groups above 20 MeV cover all groups.
 
 **Fission** is rejected (no fissile materials in scope).
 
@@ -417,6 +467,7 @@ Attributes include `material_definition` (JSON), `weight_fractions`, `tsl`,
 `scattering_correction = "transport_corrected"`, `thermal_cutoff_eV`,
 `negative_tc_diagonal_groups`, `mu_bar_fallback_nuclides`,
 `row_sum_max_relative_deviation`, `transfer_warnings`, `library_boundaries_eV`,
+`missing_nuclide_data` (policy), `composition_adjustments` (JSON {provider: notes}),
 `providers` (paths, temperatures used, data files read), `assumptions`,
 `provenance` and `input_sha256`.
 
@@ -445,7 +496,7 @@ with h5py.File("xs_out/water.h5") as f:
 
 Runtime for the five example materials (100 groups, 8-core laptop): about 1.5 min.
 
-## 13 Assumptions A1–A11 and limitations
+## 13 Assumptions A1–A12 and limitations
 
 | # | Assumption | How to change |
 |---|---|---|
@@ -460,7 +511,8 @@ Runtime for the five example materials (100 groups, 8-core laptop): about 1.5 mi
 | A9 | free gas unless a TSL is assigned; missing TSL is an error unless allowed | `allow_free_gas_fallback` |
 | A10 | nearest tabulated temperature | interpolation option |
 | A11 | exact collapse on native grids; infinitely dilute (no self-shielding) | Bondarenko factors / flux recollapse |
+| A12 | a nuclide missing from a needed provider stops the run; with `drop`, natural elements are renormalized and the rest dropped within that provider's range (recorded) | `missing_nuclide_data` |
 
 Further limitations: no fission; S(α,β) only where assigned (oxygen in water is
-free gas); energy range limited to 20 MeV until the high-energy provider exists;
-library data are used as evaluated, including the energy-balance issues above.
+free gas); above 20 MeV only the 105 JENDL/HE-2007 nuclides (no H2, O17, O18,
+B, Eu; see A12) and their data as evaluated (no in-house cascade model); library data are used as evaluated, including the energy-balance issues above.
