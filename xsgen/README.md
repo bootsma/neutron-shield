@@ -66,7 +66,8 @@ python -m xsgen examples/materials.yaml --sources examples/data_sources.yaml --o
 
 The nuclear data library is only needed to **generate** data. The output files are
 self-contained; the solver needs nothing else. The library location is set in
-`data_sources.yaml` (`${NUCLEAR_DATA_DIR:-~/nuclear_data}/...` in the example):
+`data_sources.yaml` (`${NUCLEAR_DATA_DIR:-../../nuclear_data}/...` in the example, i.e. a
+`nuclear_data` folder next to the repository by default):
 paths accept `${VAR}`, `${VAR:-default}` and `~`, and relative paths are resolved
 against the `data_sources.yaml` file, so the library can live on another disk or a
 network share (`export NUCLEAR_DATA_DIR=/mnt/share/nuclear_data`).

@@ -4,7 +4,8 @@
 # Usage:
 #   scripts/download_nuclear_data.sh [DEST_DIR] [--keep-archive]
 #
-# DEST_DIR defaults to $NUCLEAR_DATA_DIR, then ~/nuclear_data.
+# DEST_DIR defaults to $NUCLEAR_DATA_DIR, then a nuclear_data folder next to the repository
+# (outside it, so the ~13 GB library never ends up in git).
 # Interrupted downloads resume when the script is re-run.
 #
 # Libraries:
@@ -18,12 +19,13 @@ DEST=""
 for arg in "$@"; do
   case "$arg" in
     --keep-archive) KEEP_ARCHIVE=1 ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "Unknown option: $arg" >&2; exit 2 ;;
     *) DEST="$arg" ;;
   esac
 done
-DEST="${DEST:-${NUCLEAR_DATA_DIR:-$HOME/nuclear_data}}"
+REPO_PARENT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEST="${DEST:-${NUCLEAR_DATA_DIR:-$REPO_PARENT/nuclear_data}}"
 
 for tool in curl tar xz sha256sum; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }

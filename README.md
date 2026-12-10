@@ -16,12 +16,14 @@ conda activate xsgen
 ## Nuclear data
 
 ```bash
-scripts/download_nuclear_data.sh            # installs into $NUCLEAR_DATA_DIR, default ~/nuclear_data
+scripts/download_nuclear_data.sh            # installs into $NUCLEAR_DATA_DIR, default ../nuclear_data (next to this repo)
 ```
 
 The library is needed only to **generate** data; the output files are self-contained.
-`examples/data_sources.yaml` points at `${NUCLEAR_DATA_DIR:-~/nuclear_data}`, so to keep the
-library elsewhere (another disk, a network share) set one variable:
+By default the library lives in a `nuclear_data` folder next to the repository
+(`<parent>/nuclear_data`, outside git). `examples/data_sources.yaml` points at
+`${NUCLEAR_DATA_DIR:-../../nuclear_data}` (relative to the yaml), so to keep the library elsewhere
+(another disk, a network share) set one variable:
 
 ```bash
 export NUCLEAR_DATA_DIR=/mnt/share/nuclear_data

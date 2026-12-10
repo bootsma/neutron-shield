@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-DATA_DIR = Path(os.environ.get("NUCLEAR_DATA_DIR") or Path.home() / "nuclear_data")
+# Default: a nuclear_data folder next to the repository (same as examples/data_sources.yaml)
+DATA_DIR = Path(os.environ.get("NUCLEAR_DATA_DIR") or Path(__file__).resolve().parents[2] / "nuclear_data")
 DEFAULT_XML = DATA_DIR / "endfb-viii.0-hdf5" / "cross_sections.xml"
 
 
