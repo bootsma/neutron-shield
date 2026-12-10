@@ -164,6 +164,76 @@ class KalbachMu(Angular):
         return r * np.where(a > 1e-4, 1 / np.tanh(a) - 1 / a, a / 3)
 
 
+class StackedTabularMu(Angular):
+    """Many tabular angular distributions, one per node (``idx`` selects), evaluated vectorized.
+
+    Arrays broadcast as (n, m) like KalbachMu, so one cm_bin call handles all nodes of a law-61 table.
+    """
+
+    def __init__(self, dists: list[TabularMu], idx: np.ndarray, _base: dict | None = None):
+        b = _base if _base is not None else self.base(dists)
+        idx = np.asarray(idx)
+        self.X, self.P, self.C, self.S = b["X"][idx], b["P"][idx], b["C"][idx], b["S"][idx]
+        self.kmax, self.lo, self.hi = b["kmax"][idx], b["lo"][idx], b["hi"][idx]
+        self._mean = b["mean"][idx]
+        used = np.unique(idx)
+        bp = np.unique(np.concatenate([b["x"][u] for u in used]))
+        self._bp = bp if bp.size <= 33 else np.linspace(-1, 1, 33)
+        # One global ascending array: row r shifted by 4r (cosines span 2), for a single searchsorted.
+        n, K = self.X.shape
+        self._shift = 4.0 * np.arange(n)[:, None]
+        self._flat = (self.X + self._shift).ravel()
+        self._K = K
+
+    @staticmethod
+    def base(dists: list[TabularMu]) -> dict:
+        """Padded arrays for a set of distributions; build once, select rows per call."""
+        K = max(d.x.size for d in dists)
+        J = len(dists)
+        X = np.empty((J, K))
+        P, C, S = np.zeros((J, K)), np.ones((J, K)), np.zeros((J, K))
+        for j, d in enumerate(dists):
+            n = d.x.size
+            X[j, :n], P[j, :n], C[j, :n], S[j, : n - 1] = d.x, d.p, d.c, d.slope
+            X[j, n:] = d.x[-1]  # padded points repeat the end (zero-length segments)
+        return {"X": X, "P": P, "C": C, "S": S, "x": [d.x for d in dists],
+                "kmax": np.array([d.x.size - 2 for d in dists])[:, None],
+                "lo": X[:, :1].copy(), "hi": np.array([d.x[-1] for d in dists])[:, None],
+                "mean": np.array([d.mean() for d in dists])}
+
+    def _locate(self, mu):
+        n = self.X.shape[0]
+        mu = np.broadcast_to(np.asarray(mu, dtype=float), (n, np.shape(mu)[-1]))
+        pos = np.searchsorted(self._flat, np.clip(mu, -1.0, 1.0) + self._shift, side="right")
+        rows = np.arange(n)[:, None]
+        k = np.clip(pos - rows * self._K - 1, 0, self.kmax)
+        return mu, k, rows, mu - self.X[rows, k]
+
+    def cdf(self, mu):
+        mu, k, r, d = self._locate(mu)
+        out = self.C[r, k] + self.P[r, k] * d + 0.5 * self.S[r, k] * d * d
+        return np.where(mu <= self.lo, 0.0, np.where(mu >= self.hi, 1.0, out))
+
+    def pdf(self, mu):
+        mu, k, r, d = self._locate(mu)
+        out = self.P[r, k] + self.S[r, k] * d
+        return np.where((mu < self.lo) | (mu > self.hi), 0.0, out)
+
+    def mean(self):
+        return self._mean
+
+    def breakpoints(self):
+        return self._bp
+
+
+def as_tabular(ang: Angular) -> TabularMu:
+    if isinstance(ang, TabularMu):
+        return ang
+    if isinstance(ang, Isotropic):
+        return TabularMu(np.array([-1.0, 1.0]), np.array([0.5, 0.5]), histogram=True)
+    raise TransferError(f"angular distribution {type(ang).__name__} cannot be stacked")
+
+
 def angular_from_univariate(dist) -> Angular:
     """openmc.stats univariate -> Angular."""
     from openmc.stats import Discrete, Tabular, Uniform

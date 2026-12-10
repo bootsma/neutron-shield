@@ -119,6 +119,10 @@ class Weighting(ABC):
     def metadata(self) -> dict:
         return {"weighting": self.name}
 
+    def cache_key(self) -> str:
+        """Identifies the weighting function itself (used to reuse per-nuclide results)."""
+        return self.name
+
 
 class InverseEWeighting(Weighting):
     """w(E) = 1/E (default, A1)."""
@@ -189,6 +193,11 @@ class TabulatedWeighting(Weighting):
 
     def metadata(self):
         return {"weighting": self.name, "weighting_source": self.source}
+
+    def cache_key(self):
+        import hashlib
+
+        return "file:" + hashlib.sha256(self.energy.tobytes() + self.phi.tobytes()).hexdigest()
 
 
 def make_weighting(kind: str, path: str | Path | None = None) -> Weighting:

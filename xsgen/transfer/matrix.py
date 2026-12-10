@@ -38,8 +38,12 @@ from xsgen.tsl import TSL
 
 log = logging.getLogger(__name__)
 
-#: Extra log-spaced kernel nodes per group (besides edges and distribution energies).
+#: Initial log-spaced kernel nodes per group (besides edges and distribution energies).
 NODES_PER_GROUP = 4
+#: Adaptive refinement: an incident interval is bisected while the kernel at its midpoint differs
+#: from linear interpolation by more than this (L1 over outgoing groups, plus |mu1| difference).
+NODE_TOLERANCE = 5e-3
+MAX_REFINEMENTS = 10
 #: Tolerance on nu * mean outgoing energy <= E + Q (relative to E).
 ENERGY_BALANCE_TOL = 0.02
 
@@ -163,6 +167,34 @@ def _kernel_nodes(comp: Component, edges: np.ndarray, e_a: float, e_b: float) ->
     return np.unique(np.concatenate(pts + [extra]))
 
 
+def refine_nodes(kernel: Callable[[float], Kernel], nodes: np.ndarray, tol: float = None, max_levels: int = None):
+    """Evaluate the kernel at ``nodes`` and bisect intervals where linear interpolation in E is
+    not accurate (kinematic band crossing a group edge: elastic and level inelastic on heavy
+    targets change abruptly with E). Returns (nodes, p0, mu1, ebar) sorted by energy."""
+    tol = NODE_TOLERANCE if tol is None else tol
+    max_levels = MAX_REFINEMENTS if max_levels is None else max_levels
+    ks = {float(e): kernel(float(e)) for e in nodes}
+    todo = list(zip(nodes[:-1], nodes[1:]))
+    for _ in range(max_levels):
+        nxt = []
+        for a, b in todo:
+            m = 0.5 * (a + b)
+            if m <= a or m >= b:
+                continue
+            km = kernel(m)
+            ka, kb = ks[float(a)], ks[float(b)]
+            err = np.abs(km.p0 - 0.5 * (ka.p0 + kb.p0)).sum() + abs(km.mu1 - 0.5 * (ka.mu1 + kb.mu1))
+            ks[float(m)] = km
+            if err > tol:
+                nxt += [(a, m), (m, b)]
+        if not nxt:
+            break
+        todo = nxt
+    e = np.array(sorted(ks))
+    kk = [ks[x] for x in e]
+    return e, np.array([k.p0 for k in kk]), np.array([k.mu1 for k in kk]), np.array([k.ebar for k in kk])
+
+
 def integrate_component(
     comp: Component, edges: np.ndarray, weighting: Weighting, refinement: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str | None] | None:
@@ -188,10 +220,7 @@ def integrate_component(
     group = np.clip(np.searchsorted(edges, grid_lo, side="right") - 1, 0, G - 1)
 
     nodes = _kernel_nodes(comp, edges, grid_lo[0], grid_hi[-1])
-    kernels = [comp.kernel(float(e)) for e in nodes]
-    p0 = np.array([k.p0 for k in kernels])
-    mu1 = np.array([k.mu1 for k in kernels])
-    ebar = np.array([k.ebar for k in kernels])
+    nodes, p0, mu1, ebar = refine_nodes(comp.kernel, nodes)
     warning = _check_kernels(comp, nodes, p0, ebar)
 
     j = np.clip(np.searchsorted(nodes, mid, side="right") - 1, 0, max(nodes.size - 2, 0))

@@ -160,3 +160,12 @@ def test_weighting_factory_and_file(tmp_path):
     assert w.metadata()["weighting_source"] == str(p)
     with pytest.raises(GroupError, match="covers"):
         w.breakpoints(1e-6, 1e9)
+
+
+def test_tabulated_weighting_cache_key_depends_on_data():
+    from xsgen.groups import TabulatedWeighting
+
+    e = np.array([1.0, 10.0])
+    a, b = TabulatedWeighting(e, np.array([1.0, 2.0]), "x"), TabulatedWeighting(e, np.array([1.0, 3.0]), "x")
+    assert a.metadata() == b.metadata() and a.cache_key() != b.cache_key()
+    assert a.cache_key() == TabulatedWeighting(e, np.array([1.0, 2.0]), "y").cache_key()

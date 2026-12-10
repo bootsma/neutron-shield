@@ -214,3 +214,24 @@ def test_upscatter_violations():
     m = np.array([[1, 1, 0], [0, 1, 1e-3], [0, 0, 1.0]])
     assert upscatter_violations(m, edges, thermal_cutoff=10.0) == [1]
     assert upscatter_violations(m, edges, thermal_cutoff=100.0) == []
+
+
+def test_stacked_tabular_matches_individual():
+    from xsgen.transfer.tables import StackedTabularMu
+
+    dists = [TabularMu([-1, 0.2, 1], [0.2, 0.9, 0.4], False), TabularMu([-1, 1], [0.5, 0.5], True),
+             TabularMu([-1, -0.5, 0, 0.5, 1], [0.1, 0.3, 0.6, 0.9, 1.5], True)]
+    idx = np.array([2, 0, 1, 2, 0])
+    st = StackedTabularMu(dists, idx)
+    mu = np.linspace(-1, 1, 33)[None, :]
+    for row, j in enumerate(idx):
+        np.testing.assert_allclose(st.cdf(mu)[row], dists[j].cdf(mu[0]), atol=1e-14)
+        np.testing.assert_allclose(st.pdf(mu)[row], dists[j].pdf(mu[0]), atol=1e-14)
+    E, A = 5e6, 55.0
+    ecm = np.array([1e6, 2e6, 0.5e6, 3e6, 1.5e6])
+    w = np.full(5, 0.2)
+    stacked = cm_bin(E, A, ecm, w, st, FINE)
+    ref = sum((cm_bin(E, A, ecm[i:i + 1], w[i:i + 1], dists[j], FINE) for i, j in enumerate(idx)),
+              start=Kernel(np.zeros(len(FINE) - 1), 0.0, 0.0))
+    np.testing.assert_allclose(stacked.p0, ref.p0, atol=1e-12)
+    assert stacked.ebar == pytest.approx(ref.ebar) and stacked.mu1 == pytest.approx(ref.mu1, rel=1e-3)

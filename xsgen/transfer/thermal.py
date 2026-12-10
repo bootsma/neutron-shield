@@ -83,27 +83,50 @@ def _energy_index(energy: np.ndarray, E: float) -> tuple[int, float]:
 
 
 class IncoherentInelasticKernel:
+    """Continuous incoherent inelastic (OpenMC's processed S(alpha,beta)).
+
+    Mirrors IncoherentInelasticAE::sample in OpenMC: the table of the nearer incident
+    energy E_l is used, and its outgoing energies are adjusted to the actual E:
+    E' < E_l/2 is scaled by (2E/E_l - 1), E' >= E_l/2 is shifted by (E - E_l).
+    """
+
     def __init__(self, dist: d.IncoherentInelasticAE, edges: np.ndarray):
         self.dist, self.edges = dist, edges
         self.energies = np.asarray(dist.energy, dtype=float)
-        self._cache: dict[int, Kernel] = {}
+        self._tables: dict[int, tuple] = {}
 
-    def _table(self, l: int) -> Kernel:
-        if l not in self._cache:
+    def _table(self, l: int):
+        if l not in self._tables:
             t = self.dist.energy_out[l]
-            if t.interpolation not in ("histogram", "linear-linear"):
+            if t.interpolation != "linear-linear":
                 raise TransferError(f"thermal outgoing interpolation '{t.interpolation}' not supported")
-            table = TabularEnergy(t.x, t.p, t.interpolation == "histogram")
+            x, p = np.asarray(t.x, dtype=float), np.asarray(t.p, dtype=float)
             mubar = np.array([float(np.dot(m.x, m.p) / np.sum(m.p)) for m in self.dist.mu[l]])
-            seg = np.diff(table.c)
+            table = TabularEnergy(x, p, histogram=False)
             # OpenMC interpolates the discrete cosines linearly in the CDF across each E' bin
-            mu_seg = mubar[:-1] if table.histogram else 0.5 * (mubar[:-1] + mubar[1:])
-            self._cache[l] = Kernel(table.group_masses(self.edges), float(seg @ mu_seg), table.mean())
-        return self._cache[l]
+            mu1 = float(np.diff(table.c) @ (0.5 * (mubar[:-1] + mubar[1:])))
+            self._tables[l] = (x, table.p, mu1)
+        return self._tables[l]
 
     def __call__(self, E: float) -> Kernel:
         i, f = _energy_index(self.energies, E)
-        return self._table(i + 1 if f > 0.5 else i)
+        l = i + 1 if f > 0.5 else i
+        x, p, mu1 = self._table(l)
+        e_l = self.energies[l]
+        half = 0.5 * e_l
+        scale = 2.0 * E / e_l - 1.0
+        if scale <= 0:
+            raise TransferError(f"thermal inelastic: E={E:g} eV too far below table energy {e_l:g} eV")
+        p_half = np.interp(half, x, p)
+        below = x < half
+        xb, pb = np.append(x[below], half), np.append(p[below], p_half)
+        xa, pa = np.insert(x[~below], 0, half), np.insert(p[~below], 0, p_half)
+        xs = np.concatenate([xb * scale, xa + (E - e_l)])
+        xs[xb.size] = xs[xb.size - 1]  # the two pieces meet at E - E_l/2 (avoid rounding reversal)
+        xs = np.maximum.accumulate(xs)
+        ps = np.concatenate([pb / scale, pa])
+        table = TabularEnergy(xs, ps, histogram=False)
+        return Kernel(table.group_masses(self.edges), mu1, table.mean())
 
 
 class IncoherentElasticKernel:

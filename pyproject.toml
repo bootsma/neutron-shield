@@ -15,6 +15,7 @@ include = ["xsgen*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not openmc'"
 markers = [
-    "openmc: needs the openmc executable and nuclear data (route-B reference comparisons)",
+    "openmc: OpenMC Monte Carlo reference comparisons (minutes; run with: pytest -m openmc)",
 ]

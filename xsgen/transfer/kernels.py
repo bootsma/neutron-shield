@@ -35,7 +35,9 @@ from xsgen.transfer.tables import (
     KalbachMu,
     MixtureMu,
     NBodyEnergy,
+    StackedTabularMu,
     TabularEnergy,
+    as_tabular,
     TransferError,
     angular_from_univariate,
     check_single_region,
@@ -72,24 +74,38 @@ def _mu_quadrature(ang: Angular) -> tuple[np.ndarray, np.ndarray]:
     bp = np.unique(np.clip(ang.breakpoints(), -1.0, 1.0))
     if bp.size <= 2:
         return gauss_legendre(32)
-    return segment_quadrature(np.unique(np.concatenate([[-1.0], bp, [1.0]])), 4)
+    bounds = np.unique(np.concatenate([[-1.0], bp, [1.0]]))
+    return segment_quadrature(bounds, 4 if bounds.size <= 17 else 2)
 
 
 def cm_bin(E: float, A: float, ecm: np.ndarray, w: np.ndarray, ang: Angular, edges: np.ndarray) -> Kernel:
     """Weighted sum over CM emission nodes (energies ``ecm``, weights ``w``) sharing one angular law.
 
-    ``ang`` may carry per-node parameters (KalbachMu), broadcast as (n, 1).
+    ``ang`` may carry per-node parameters (KalbachMu, StackedTabularMu), broadcast as (n, 1).
+    The angular CDF is evaluated only at the group edges inside each node's lab-energy band.
     """
     ecm = np.maximum(np.atleast_1d(np.asarray(ecm, dtype=float)), 0.0)
     w = np.atleast_1d(np.asarray(w, dtype=float))
     ap1 = A + 1.0
+    G = len(edges) - 1
     k = np.sqrt(E * ecm)
+    centre = ecm + E / ap1**2
+    half = 2 * k / ap1
+    i0 = np.searchsorted(edges, centre - half, side="right")  # first edge above the band's bottom
+    i1 = np.searchsorted(edges, centre + half, side="left")   # edges below the band's top
+    count = np.maximum(i1 - i0, 0)
+    m = int(count.max()) if count.size else 0
+    col = np.arange(m)[None, :]
+    inside = col < count[:, None]
+    ei = np.minimum(i0[:, None] + col, len(edges) - 1)
     with np.errstate(divide="ignore", invalid="ignore"):
-        mu_e = ((edges[None, :] - ecm[:, None]) * ap1**2 - E) / (2 * ap1 * k[:, None])
-    mu_e = np.clip(np.nan_to_num(mu_e, nan=-1.0, posinf=1.0, neginf=-1.0), -1.0, 1.0)
-    c = np.broadcast_to(ang.cdf(mu_e), mu_e.shape).copy()
-    c[:, 0], c[:, -1] = 0.0, 1.0
-    p0 = w @ np.diff(c, axis=1)
+        mu_e = ((edges[ei] - ecm[:, None]) * ap1**2 - E) / (2 * ap1 * k[:, None])
+    mu_e = np.where(inside, np.clip(np.nan_to_num(mu_e, nan=-1.0, posinf=1.0, neginf=-1.0), -1.0, 1.0), 1.0)
+    c = np.broadcast_to(ang.cdf(mu_e), mu_e.shape) if m else np.zeros((ecm.size, 0))
+    c = np.where(inside, c, 1.0)
+    c = np.concatenate([np.zeros((ecm.size, 1)), c, np.ones((ecm.size, 1))], axis=1)
+    groups = np.clip(i0[:, None] - 1 + np.arange(m + 1)[None, :], 0, G - 1)
+    p0 = np.bincount(groups.ravel(), weights=(w[:, None] * np.diff(c, axis=1)).ravel(), minlength=G)
 
     mu, wm = _mu_quadrature(ang)
     pdf = np.broadcast_to(ang.pdf(mu[None, :]), (ecm.size, mu.size))
@@ -251,11 +267,18 @@ class CorrelatedKernel:
         self.histogram = check_single_region(dist.breakpoints, dist.interpolation, what)
         self.energies = np.asarray(dist.energy, dtype=float)
         self._angles: dict[int, list[Angular]] = {}
+        self._stacked: dict[int, dict] = {}
+        self._means: dict[int, np.ndarray] = {}
 
     def _angs(self, l: int) -> list[Angular]:
         if l not in self._angles:
             self._angles[l] = [angular_from_univariate(m) for m in self.dist.mu[l]]
         return self._angles[l]
+
+    def _stack(self, l: int, j: np.ndarray) -> StackedTabularMu:
+        if l not in self._stacked:
+            self._stacked[l] = StackedTabularMu.base([as_tabular(a) for a in self._angs(l)])
+        return StackedTabularMu([], j, self._stacked[l])
 
     def __call__(self, E: float) -> Kernel:
         total = None
@@ -269,12 +292,12 @@ class CorrelatedKernel:
                 c = table.cdf(e)
                 j = np.where(c - table.c[k] < table.c[k + 1] - c, k, k + 1)
             if self.cm:
-                for idx in np.unique(j):
-                    sel = j == idx
-                    kk = cm_bin(E, self.A, e[sel], wn[sel] * w, angs[idx], self.edges)
-                    total = kk if total is None else total + kk
+                kk = cm_bin(E, self.A, e, wn * w, self._stack(l, j), self.edges)
+                total = kk if total is None else total + kk
             else:
-                means = np.array([float(angs[idx].mean()) for idx in j])
+                if l not in self._means:
+                    self._means[l] = np.array([float(a.mean()) for a in angs])
+                means = self._means[l][j]
                 kk = Kernel(w * table.group_masses(self.edges), float(w * wn @ means), w * table.mean())
                 total = kk if total is None else total + kk
         return total

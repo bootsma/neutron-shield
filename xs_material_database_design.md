@@ -354,18 +354,19 @@ Built-in self-checks (run on every material):
 
 ### 7.5 Verification against OpenMC MGXS (route B as reference)
 
-Route A is verified against short OpenMC Monte Carlo runs that tally the same matrices directly (`openmc.mgxs`). These are tests, not part of the production pipeline.
+Route A is verified against short OpenMC Monte Carlo runs that tally the same quantities directly. These are tests, not part of the production pipeline: `xsgen/verification.py`, `tools/mgxs_compare.py` (report, CSV per group), `tests/test_vs_openmc.py` (`pytest -m openmc`).
 
-- **Like-for-like weighting:** an infinite-medium MC run produces its own flux spectrum, not w(E). Each reference run therefore also tallies a fine-group flux spectrum, and route A is re-collapsed with that spectrum (`weighting: file`) before comparing.
-- **Setup:** infinite homogeneous medium (reflective box), fixed source in the top groups (e.g. 14 MeV and a fission spectrum), library ≤ 20 MeV, 100-group structure; tallies `total`, `absorption`, `scatter matrix`, `nu-scatter matrix` (Legendre order 1), and fine-group flux.
-- **Test cases** (single nuclides isolate one law each; mixtures test the assembly):
+- **Like-for-like weighting:** an infinite-medium MC run produces its own flux spectrum, not w(E). Each run tallies a fine flux spectrum and route A is re-collapsed with it (`weighting: file`). The fine flux is tallied on 20 log bins per group **plus every point of the nuclides' native energy grids**: with only log bins, the flux dips at resonances (self-shielding in a pure medium) are unresolved and O16 σ_a disagreed by 8.5 % at 1.6–2.1 MeV; on the native grid it agrees to 1 %.
+- **Setup:** infinite homogeneous medium (reflective box), fixed point source 50 % 14 MeV + 50 % Watt fission spectrum, library ≤ 20 MeV, 100 groups. Tallies (no `openmc.mgxs`, so the estimators are explicit): tracklength flux/total/absorption/scatter; analog scatter and nu-scatter with a P1 Legendre filter (row sums, Σ_s1); analog group-to-group P0 matrices; fine flux.
+- **Test cases** (pure moderators get 0.1 % ¹⁰B so histories end at thermal energies):
   | Case | Exercises |
   |---|---|
-  | H1 free gas, then H1 with H_in_H2O (water) | Thermal kernels, upscatter, elastic kinematics |
-  | O16, C12 | Elastic angular data, discrete levels |
-  | Fe56 / natural Fe | Discrete + continuum inelastic, (n,2n) multiplicity |
-  | `concrete_ordinary` | Full assembly, TSL approximation |
-- **Pass criteria:** compared only where the MC relative standard error is < 2 %. Group cross sections and matrix row sums within 3 % or 3σ; matrix element-wise differences reported (heat map) with a looser tolerance for small elements. Marked `@pytest.mark.openmc` and skipped when the `openmc` executable or data are missing.
+  | `h1_free_gas`, `water` (H_in_H2O) | Free-gas and S(α,β) kernels, upscatter, elastic kinematics |
+  | `o16`, `c12` | Elastic angular data, discrete levels, laws 9/44 |
+  | `fe` (natural) | Discrete + continuum (law 61) inelastic, (n,2n) multiplicity |
+  | `concrete_ordinary` | Full assembly, TSL approximation, impurities |
+- **Pass criteria:** compared where the MC relative standard error is < 2 %: σ_t, σ_a, σ_s, νΣ_s row sums within 3 % or 3σ; Σ_s1 within 3 % of νΣ_s or 3σ. P0 matrix elements carrying ≥ 5 % of their row with MC error < 5 %: ≥ 97 % within 5 % or 3σ.
+- **Result (1M histories per case, ENDF/B-VIII.0):** all six cases pass; worst group differences 0.2–1.5 %; ≥ 99 % of matrix elements within 5 %/3σ. Three engine issues were found this way and fixed: (1) kernels interpolated linearly between too few incident nodes smeared narrow kinematic bands crossing group edges (Fe elastic/levels, up to 54 % element errors) → adaptive bisection of incident intervals (`NODE_TOLERANCE`); (2) OpenMC adjusts the thermal-inelastic outgoing energies of the nearer tabulated incident energy E_l to the actual E (scale E′ < E_l/2 by 2E/E_l − 1, shift the rest by E − E_l) → mirrored in `IncoherentInelasticKernel`; (3) per-nuclide matrices were cached under the weighting's description rather than its data → `Weighting.cache_key()`.
 
 ---
 

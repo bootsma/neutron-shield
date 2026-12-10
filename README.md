@@ -27,8 +27,13 @@ download and skips libraries that are already installed.
 python -m pytest
 ```
 
-Tests marked `openmc` (route-B reference comparisons) need the `openmc`
-executable and nuclear data, and are skipped otherwise.
+Tests needing nuclear data skip when it is not installed. The OpenMC Monte Carlo
+comparisons (design §7.5) take a few minutes and are opt-in:
+
+```bash
+python -m pytest -m openmc
+python tools/mgxs_compare.py --cases water fe --particles 50000 --csv cmp/   # detailed report
+```
 
 ## Status
 
@@ -37,7 +42,11 @@ executable and nuclear data, and are skipped otherwise.
 - [x] Step 4: exact group collapse, HDF5 writer, CLI
 - [x] Step 5: law inventory (`python tools/law_inventory.py examples/materials.yaml --sources examples/data_sources.yaml`)
 - [x] Step 6: transfer engine — P0 scatter/production matrices, transport correction, free-gas and S(α,β) kernels (`--no-matrices` for cross sections only)
-- [ ] Step 7+: OpenMC MGXS reference tests, JENDL/HE above 20 MeV — see design §11
+- [x] Step 7: OpenMC Monte Carlo reference comparisons for H1, water, O16, C12, Fe, concrete (all pass)
+- [ ] Step 8+: JENDL/HE above 20 MeV, regression tests, quick-check — see design §11
+
+Transfer matrices are computed in parallel over nuclides (`-j`, default all CPUs). With
+many processes, set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` to avoid BLAS oversubscription.
 
 ## Usage
 

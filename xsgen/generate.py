@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
+import multiprocessing
+import os
+import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -96,12 +99,14 @@ def generate_group_xs(
     points_per_group: int = 20,
     matrices: bool = True,
     transfer_cache: dict | None = None,
+    workers: int | None = None,
 ) -> GroupResult:
     """Collapse the material's macroscopic cross sections (1/cm) to groups, and with
     ``matrices`` build the P0 transfer matrices and transport correction (§7.2, §7.4).
 
     ``edges`` should come from ``prepare_edges`` so library boundaries are group edges.
     ``transfer_cache`` (any dict) reuses per-nuclide matrices across materials.
+    ``workers`` processes compute nuclide transfer matrices in parallel (default: all CPUs).
     """
     edges = validate_edges(edges)
     n_groups = len(edges) - 1
@@ -131,6 +136,9 @@ def generate_group_xs(
         grid = np.unique(np.concatenate(pieces))
         grid = grid[(grid >= lo) & (grid <= hi)]
 
+        if matrices:
+            _precompute_transfers(p, [(k, tsl.get(k)) for k in densities], temperature, edges, weighting,
+                                  lo, hi, refinement, points_per_group, cache, workers)
         macro = np.zeros((len(reactions), grid.size))
         for key, n in densities.items():
             if matrices:  # first, so a provider without distributions fails with a clear message
@@ -167,16 +175,56 @@ def generate_group_xs(
     return result
 
 
-def _micro_transfer(p, key, temperature, tsl, edges, weighting, lo, hi, refinement, points_per_group, cache):
-    cache_key = (p.name, key, temperature, tsl, lo, hi, edges.tobytes(),
-                 json.dumps(weighting.metadata(), sort_keys=True), points_per_group)
-    if cache_key not in cache:
-        src = p.transfer_source(key, temperature, tsl)
+def _cache_key(p, key, temperature, tsl, edges, weighting, lo, hi, points_per_group):
+    return (p.name, key, temperature, tsl, lo, hi, edges.tobytes(), weighting.cache_key(), points_per_group)
+
+
+def _compute_transfer(p, key, temperature, tsl, edges, weighting, lo, hi, refinement) -> MicroTransfer:
+    src = p.transfer_source(key, temperature, tsl)
+    t0 = time.perf_counter()
+    try:
+        micro = nuclide_transfer(src, edges, weighting, lo, hi, refinement)
+        log.info("provider '%s': %s transfer matrices in %.1f s", p.name, key, time.perf_counter() - t0)
+        return micro
+    except TransferError as e:
+        raise ProviderError(f"provider '{p.name}', {key}: {e}") from None
+
+
+_TASKS: list = []  # inherited by forked workers (no pickling of providers or library data)
+
+
+def _run_task(i: int) -> MicroTransfer:
+    return _compute_transfer(*_TASKS[i])
+
+
+def _precompute_transfers(p, keys, temperature, edges, weighting, lo, hi, refinement, points_per_group, cache, workers):
+    """Fill the cache for every (nuclide, tsl) of one provider, in parallel when it pays off."""
+    global _TASKS
+    todo = [(k, t) for k, t in keys
+            if _cache_key(p, k, temperature, t, edges, weighting, lo, hi, points_per_group) not in cache]
+    if not todo:
+        return
+    p.transfer_source(todo[0][0], temperature, todo[0][1])  # clear error if the provider has no distributions
+    workers = min(workers or os.cpu_count() or 1, len(todo))
+    tasks = [(p, k, temperature, t, edges, weighting, lo, hi, refinement) for k, t in todo]
+    if workers > 1 and "fork" in multiprocessing.get_all_start_methods():
+        _TASKS = tasks
         try:
-            cache[cache_key] = nuclide_transfer(src, edges, weighting, lo, hi, refinement)
-        except TransferError as e:
-            raise ProviderError(f"provider '{p.name}', {key}: {e}") from None
-    micro: MicroTransfer = cache[cache_key]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as ex:
+                results = list(ex.map(_run_task, range(len(tasks))))
+        finally:
+            _TASKS = []
+    else:
+        results = [_compute_transfer(*t) for t in tasks]
+    for (k, t), r in zip(todo, results):
+        cache[_cache_key(p, k, temperature, t, edges, weighting, lo, hi, points_per_group)] = r
+
+
+def _micro_transfer(p, key, temperature, tsl, edges, weighting, lo, hi, refinement, points_per_group, cache):
+    ck = _cache_key(p, key, temperature, tsl, edges, weighting, lo, hi, points_per_group)
+    if ck not in cache:
+        cache[ck] = _compute_transfer(p, key, temperature, tsl, edges, weighting, lo, hi, refinement)
+    micro: MicroTransfer = cache[ck]
     return micro
 
 

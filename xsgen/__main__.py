@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="log-spaced refinement points per group added to the native grids (default 20)")
     p.add_argument("--no-matrices", action="store_true",
                    help="cross sections only: skip transfer matrices, sigma_s/sigma_a and the transport correction")
+    p.add_argument("-j", "--jobs", type=int, help="parallel processes for transfer matrices (default: all CPUs)")
     p.add_argument("--weight-tolerance", type=float, default=DEFAULT_WEIGHT_TOLERANCE,
                    help="warn if weight fractions deviate from 1 by more than this")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -73,7 +74,8 @@ def main(argv: list[str] | None = None) -> int:
         for name, material in materials.items():
             result = generate_group_xs(material, composite, edges, weighting,
                                        sources.options.allow_free_gas_fallback, args.points_per_group,
-                                       matrices=not args.no_matrices, transfer_cache=cache)
+                                       matrices=not args.no_matrices, transfer_cache=cache,
+                                       workers=args.jobs)
             out = write_group_xs(args.out / f"{name}.h5", result, composite.metadata(), structure, prov)
             print(f"{name}: {out}")
     except (MaterialError, ProviderError, GroupError) as e:
