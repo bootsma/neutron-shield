@@ -5,6 +5,7 @@ calculations.
 
 - **How it works (process, physics, assumptions, output format): [xsgen/README.md](xsgen/README.md)**
 - Design decisions and history: [xs_material_database_design.md](xs_material_database_design.md)
+- Planned work: [features/todo.md](features/todo.md)
 
 ## Environment
 
