@@ -56,7 +56,7 @@ python -m xsgen examples/materials.yaml --sources examples/data_sources.yaml --o
 | Option | Default | Meaning |
 |---|---|---|
 | `--groups N` / `--emin` / `--emax` | 100, provider range | log-uniform groups |
-| `--group-edges FILE` | — | explicit edges (eV, ascending) |
+| `--group-edges FILE` | — | explicit edges (eV, ascending; example: `examples/group_edges_1gev.txt`) |
 | `--weighting {1/E,flat,file}` / `--weighting-file` | 1/E | flux shape inside groups |
 | `--points-per-group` | 20 | extra collapse points per group (§3) |
 | `--materials A B` | all | subset |
@@ -101,6 +101,13 @@ For S_N: use `sigma_t` with `nu_scatter_matrix`, or `sigma_tr` with
 - **OpenMC Monte Carlo** (route B) for H (free gas), water, O-16, C-12, iron and
   concrete: all group quantities agree within 0.2–1.5 %, and ≥ 99 % of significant
   matrix elements agree within 5 % or 3σ (§10).
+- **Above 20 MeV** (JENDL/HE-2007): σ_t = σ_el + σ_nonel, every distribution uses an
+  implemented law, kernels normalized, O-16 elastic μ̄ at 100 MeV forward-peaked,
+  and water to 1 GeV keeps all matrix identities with neutrons from above 20 MeV
+  landing below it (`tests/test_jendl_he.py`). No Monte Carlo reference above 20 MeV
+  yet.
+- **Regression**: golden values for the example materials (≤ 20 MeV with matrices
+  for water; to 1 GeV with `drop`) in `tests/data/regression.json`.
 
 ## Main assumptions and limitations
 

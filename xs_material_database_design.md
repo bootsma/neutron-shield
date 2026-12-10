@@ -457,7 +457,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 6. Transfer engine (§7.4), in this order, each with analytic unit tests: elastic (target at rest) + P1 → discrete inelastic → continuum laws + multiplicity → free-gas kernel → S(α,β) kernel.
 7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
 8. ✅ JENDL/HE-2007 → extend cross sections and transfer matrices to 1 GeV. Done without an ACE provider: the ENDF-6 files are processed by NJOY to OpenMC HDF5 (`scripts/process_jendl_he.py`; H1's LAW 7 MT201 neutrons converted to lab law 61 on MT5) and read by a second `openmc_hdf5` provider (`examples/data_sources_1gev.yaml`). The law inventory above 20 MeV needs no new laws (elastic, 3, 4, 9, 61 CM/lab). Missing nuclides (H2, O17, O18, B, Eu) follow `options.missing_nuclide_data` (error | drop, recorded in output and REPORT.md).
-9. Regression tests and example files.
+9. ✅ Regression tests and example files: golden values `tests/data/regression.json` (`tools/update_regression.py`, `tests/test_regression.py`), JENDL/HE tests (`tests/test_jendl_he.py`), `missing_nuclide_data` tests, `examples/group_edges_1gev.txt`.
 10. Quick-check benchmark script (§14).
 
 ## 12. Acceptance Criteria

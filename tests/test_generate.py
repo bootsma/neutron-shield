@@ -166,7 +166,7 @@ def test_cli_writes_hdf5(tmp_path, table_type):
         assert "Co59" in [n.decode() for n in f["nuclide_densities/lo/nuclides"][()]]
         a = f.attrs
         assert a["material"] == "steel" and a["group_order"] == "ascending"
-        assert set(json.loads(a["assumptions"])) == {f"A{i}" for i in range(1, 12)}
+        assert set(json.loads(a["assumptions"])) == {f"A{i}" for i in range(1, 13)}
         assert set(json.loads(a["input_sha256"])) == {"materials", "data_sources"}
         assert json.loads(a["weighting"])["weighting"] == "1/E"
         assert list(a["library_boundaries_eV"]) == [2e7]

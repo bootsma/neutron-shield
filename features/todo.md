@@ -13,7 +13,7 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 ## Remaining implementation steps (design §11)
 
 - [x] Step 8: high-energy provider (JENDL/HE-2007 via NJOY → OpenMC HDF5) and transfer matrices 20 MeV–1 GeV
-- [ ] Step 9: regression tests and example files
+- [x] Step 9: regression tests and example files
 - [ ] Step 10: quick-check attenuation benchmark (design §14)
 
 ## Open questions (design §9)

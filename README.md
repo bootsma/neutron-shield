@@ -43,7 +43,12 @@ download and skips libraries that are already installed.
 python -m pytest
 ```
 
-Tests needing nuclear data skip when it is not installed. The OpenMC Monte Carlo
+Tests needing nuclear data skip when it is not installed (ENDF/B-VIII.0, and the
+JENDL/HE-2007 HDF5 built by `scripts/process_jendl_he.py` for the tests above 20 MeV).
+`tests/test_regression.py` compares the example materials with golden values in
+`tests/data/regression.json` (about a minute); after a deliberate change to physics,
+numerics or data, regenerate them with `python tools/update_regression.py` and say why
+in the commit. The OpenMC Monte Carlo
 comparisons (design §7.5) take a few minutes and are opt-in:
 
 ```bash
@@ -60,7 +65,8 @@ python tools/mgxs_compare.py --cases water fe --particles 50000 --csv cmp/   # d
 - [x] Step 6: transfer engine — P0 scatter/production matrices, transport correction, free-gas and S(α,β) kernels (`--no-matrices` for cross sections only)
 - [x] Step 7: OpenMC Monte Carlo reference comparisons for H1, water, O16, C12, Fe, concrete (all pass)
 - [x] Step 8: JENDL/HE-2007 above 20 MeV to 1 GeV (`scripts/process_jendl_he.py`, `examples/data_sources_1gev.yaml`, `options.missing_nuclide_data`)
-- [ ] Step 9+: regression tests, quick-check — see design §11
+- [x] Step 9: regression tests (golden values, `tools/update_regression.py`), tests above 20 MeV and for `missing_nuclide_data`, example group structure `examples/group_edges_1gev.txt`
+- [ ] Step 10: quick-check attenuation benchmark — see design §11
 
 Transfer matrices are computed in parallel over nuclides (`-j`, default all CPUs). With
 many processes, set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` to avoid BLAS oversubscription.
