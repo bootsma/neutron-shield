@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError, field_validator
 from ruamel.yaml import YAML
 
+from xsgen.paths import PathConfigError, expand_path, is_path_param
 from xsgen.providers.base import ProviderError
 
 
@@ -40,6 +41,7 @@ class DataSources(BaseModel):
 
     providers: list[ProviderSpec]
     options: Options = Options()
+    _base_dir: Path | None = PrivateAttr(default=None)  # directory of the file it was loaded from
 
     @field_validator("providers")
     @classmethod
@@ -57,8 +59,20 @@ class DataSources(BaseModel):
         from xsgen.providers.base import build_provider
         from xsgen.providers.composite import CompositeProvider
 
-        providers = [build_provider(p.name, p.type, p.energy_range, p.params) for p in self.providers]
+        providers = [build_provider(p.name, p.type, p.energy_range, self.resolved_params(p)) for p in self.providers]
         return CompositeProvider(providers)
+
+    def resolved_params(self, spec: ProviderSpec) -> dict[str, Any]:
+        """Params with path-like values expanded (${VAR:-default}, ~) and made absolute
+        relative to the data_sources file, so data can live anywhere (e.g. a network share)."""
+        out = dict(spec.params)
+        for key, value in spec.params.items():
+            if isinstance(value, str) and is_path_param(key):
+                try:
+                    out[key] = str(expand_path(value, self._base_dir))
+                except PathConfigError as e:
+                    raise ProviderError(f"provider '{spec.name}', params.{key}: {e}") from None
+        return out
 
 
 def load_data_sources(path: str | Path) -> DataSources:
@@ -66,6 +80,8 @@ def load_data_sources(path: str | Path) -> DataSources:
     text = path.read_text()
     data = json.loads(text) if path.suffix.lower() == ".json" else YAML(typ="safe", pure=True).load(text)
     try:
-        return DataSources.model_validate(data)
+        ds = DataSources.model_validate(data)
     except ValidationError as e:
         raise ProviderError(f"{path}: {e}") from None
+    ds._base_dir = path.resolve().parent
+    return ds

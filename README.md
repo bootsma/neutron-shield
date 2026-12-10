@@ -1,7 +1,10 @@
 # neutron-shield
 
 `xsgen`: multigroup neutron cross-section generator for 1D spherical shielding
-calculations. Design: [xs_material_database_design.md](xs_material_database_design.md).
+calculations.
+
+- **How it works (process, physics, assumptions, output format): [xsgen/README.md](xsgen/README.md)**
+- Design decisions and history: [xs_material_database_design.md](xs_material_database_design.md)
 
 ## Environment
 
@@ -13,9 +16,19 @@ conda activate xsgen
 ## Nuclear data
 
 ```bash
-scripts/download_nuclear_data.sh            # installs into ~/nuclear_data (or $NUCLEAR_DATA_DIR, or a given dir)
-export OPENMC_CROSS_SECTIONS=~/nuclear_data/endfb-viii.0-hdf5/cross_sections.xml
+scripts/download_nuclear_data.sh            # installs into $NUCLEAR_DATA_DIR, default ~/nuclear_data
 ```
+
+The library is needed only to **generate** data; the output files are self-contained.
+`examples/data_sources.yaml` points at `${NUCLEAR_DATA_DIR:-~/nuclear_data}`, so to keep the
+library elsewhere (another disk, a network share) set one variable:
+
+```bash
+export NUCLEAR_DATA_DIR=/mnt/share/nuclear_data
+```
+
+Paths in `data_sources.yaml` accept `${VAR}`, `${VAR:-default}`, `~`, and paths relative to the
+yaml file. The tests use the same variable.
 
 Downloads ENDF/B-VIII.0 in OpenMC HDF5 format (~3.4 GB download, 13 GB installed, from <https://openmc.org/data/>),
 checks its size and SHA-256, and extracts it. Re-running resumes an interrupted
@@ -53,3 +66,6 @@ many processes, set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` to avoid BLAS ove
 ```bash
 python -m xsgen examples/materials.yaml --sources examples/data_sources.yaml --groups 100 --out xs_out/
 ```
+
+Writes `xs_out/<material>.h5` and `xs_out/REPORT.md`, a record of the run: inputs and every
+library file read (with SHA-256), settings, assumptions, per-material checks and key values.

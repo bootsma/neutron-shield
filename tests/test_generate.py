@@ -150,7 +150,11 @@ def test_cli_writes_hdf5(tmp_path, table_type):
     )
     out = tmp_path / "xs"
     assert main([str(mats), "--sources", str(ds), "--out", str(out), "--groups", "40", "--no-matrices"]) == 0
-    assert sorted(p.name for p in out.iterdir()) == ["steel.h5", "water.h5"]
+    assert sorted(p.name for p in out.iterdir()) == ["REPORT.md", "steel.h5", "water.h5"]
+    report = (out / "REPORT.md").read_text()
+    assert "## Material `steel`" in report and "## Material `water`" in report
+    assert "Checks: 0 FAIL" in report and "python -m xsgen" not in report  # run via main(), not -m
+    assert "Co59" in report and "A11" in report
 
     with h5py.File(out / "steel.h5") as f:
         edges = f["group_edges"][()]

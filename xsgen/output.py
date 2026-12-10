@@ -42,12 +42,21 @@ def sha256_file(path: str | Path) -> str:
     return h.hexdigest()
 
 
+def _command_line() -> str:
+    import shlex
+
+    argv = list(sys.argv)
+    if argv and argv[0].endswith(("xsgen/__main__.py", "xsgen\\__main__.py")):
+        argv = ["python", "-m", "xsgen"] + argv[1:]
+    return " ".join(shlex.quote(a) for a in argv)
+
+
 def provenance(inputs: dict[str, str | Path | None]) -> dict[str, Any]:
     """Input-file hashes, command line, code version and timestamp."""
     return {
         "input_sha256": {k: sha256_file(v) for k, v in inputs.items() if v is not None},
         "input_paths": {k: str(Path(v).resolve()) for k, v in inputs.items() if v is not None},
-        "command": " ".join(sys.argv),
+        "command": _command_line(),
         "xsgen_version": xsgen.__version__,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

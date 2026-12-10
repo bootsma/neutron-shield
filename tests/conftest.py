@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-DEFAULT_XML = Path.home() / "nuclear_data" / "endfb-viii.0-hdf5" / "cross_sections.xml"
+DATA_DIR = Path(os.environ.get("NUCLEAR_DATA_DIR") or Path.home() / "nuclear_data")
+DEFAULT_XML = DATA_DIR / "endfb-viii.0-hdf5" / "cross_sections.xml"
 
 
 @pytest.fixture(scope="session")

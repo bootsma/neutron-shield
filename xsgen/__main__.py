@@ -11,6 +11,7 @@ from xsgen.generate import generate_group_xs, prepare_edges
 from xsgen.groups import GroupError, log_uniform_edges, make_weighting, read_group_edges
 from xsgen.materials import DEFAULT_WEIGHT_TOLERANCE, MaterialError, load_materials
 from xsgen.output import provenance, write_group_xs
+from xsgen.report import write_report
 from xsgen.providers import ProviderError, load_data_sources
 
 
@@ -32,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="log-spaced refinement points per group added to the native grids (default 20)")
     p.add_argument("--no-matrices", action="store_true",
                    help="cross sections only: skip transfer matrices, sigma_s/sigma_a and the transport correction")
+    p.add_argument("--report", default="REPORT.md", help="run report file name in --out (default REPORT.md)")
     p.add_argument("-j", "--jobs", type=int, help="parallel processes for transfer matrices (default: all CPUs)")
     p.add_argument("--weight-tolerance", type=float, default=DEFAULT_WEIGHT_TOLERANCE,
                    help="warn if weight fractions deviate from 1 by more than this")
@@ -71,13 +73,22 @@ def main(argv: list[str] | None = None) -> int:
             "weighting_file": args.weighting_file,
         })
         cache: dict = {}
+        results = []
         for name, material in materials.items():
             result = generate_group_xs(material, composite, edges, weighting,
                                        sources.options.allow_free_gas_fallback, args.points_per_group,
                                        matrices=not args.no_matrices, transfer_cache=cache,
                                        workers=args.jobs)
             out = write_group_xs(args.out / f"{name}.h5", result, composite.metadata(), structure, prov)
+            results.append((result, out))
             print(f"{name}: {out}")
+        settings = {
+            "Transfer matrices": "no (--no-matrices)" if args.no_matrices else "P0 + transport correction",
+            "allow_free_gas_fallback": sources.options.allow_free_gas_fallback,
+            "boundary_blend": sources.options.boundary_blend,
+        }
+        report = write_report(args.out / args.report, results, composite.metadata(), structure, prov, settings)
+        print(f"report: {report}")
     except (MaterialError, ProviderError, GroupError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

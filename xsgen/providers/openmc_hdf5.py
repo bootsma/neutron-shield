@@ -13,6 +13,7 @@ import numpy as np
 import openmc
 import openmc.data
 
+from xsgen.paths import PathConfigError, expand_path
 from xsgen.providers.base import CrossSectionProvider, ProviderError, register
 from xsgen.reactions import REACTION_MT, Reaction
 from xsgen.tsl import TSL, TSL_REGISTRY
@@ -60,7 +61,10 @@ class OpenMCHDF5Provider(CrossSectionProvider):
         raw = cross_sections_xml or os.environ.get("OPENMC_CROSS_SECTIONS")
         if not raw:
             raise ProviderError(f"provider '{name}': set params.cross_sections_xml or $OPENMC_CROSS_SECTIONS")
-        self.xml = Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
+        try:
+            self.xml = expand_path(raw)
+        except PathConfigError as e:
+            raise ProviderError(f"provider '{name}': {e}") from None
         if not self.xml.is_file():
             raise ProviderError(f"provider '{name}': cross_sections.xml not found at {self.xml}")
 
@@ -73,6 +77,7 @@ class OpenMCHDF5Provider(CrossSectionProvider):
                 for material in lib["materials"]:
                     target[material] = Path(lib["path"])
         self._used_temperatures: dict[str, float] = {}
+        self._files_used: dict[str, str] = {}  # data name -> HDF5 file (for provenance)
 
     # ---------------------------------------------------------------- loading (lazy, cached)
 
@@ -80,6 +85,7 @@ class OpenMCHDF5Provider(CrossSectionProvider):
     def _nuclide(self, key: str) -> openmc.data.IncidentNeutron:
         if key not in self._neutron:
             raise ProviderError(f"provider '{self.name}': no neutron data for '{key}'")
+        self._files_used[key] = str(self._neutron[key])
         return openmc.data.IncidentNeutron.from_hdf5(self._neutron[key])
 
     @lru_cache(maxsize=None)
@@ -87,6 +93,7 @@ class OpenMCHDF5Provider(CrossSectionProvider):
         lib_name = OPENMC_TSL.get(tsl)
         if lib_name is None or lib_name not in self._thermal:
             raise ProviderError(f"provider '{self.name}': no thermal scattering table '{lib_name}' ({tsl.value})")
+        self._files_used[lib_name] = str(self._thermal[lib_name])
         table = openmc.data.ThermalScattering.from_hdf5(self._thermal[lib_name])
         expected = set(TSL_REGISTRY[tsl].binds)
         isotopic = {n for n in table.nuclides if not re.fullmatch(r"[A-Z][a-z]?0", n)}  # skip legacy C0, Be0, Zr0
@@ -206,4 +213,5 @@ class OpenMCHDF5Provider(CrossSectionProvider):
             "cross_sections_xml": str(self.xml),
             "openmc_version": openmc.__version__,
             "temperatures_used_K": dict(self._used_temperatures),
+            "data_files": dict(sorted(self._files_used.items())),
         }
