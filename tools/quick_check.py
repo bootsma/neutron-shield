@@ -272,6 +272,9 @@ def main(argv: list[str] | None = None) -> int:
 
     lines = report_lines(results, skipped)
     print("\n".join(lines))
+    for out in (a.md, a.csv):
+        if out:
+            out.parent.mkdir(parents=True, exist_ok=True)
     if a.md:
         a.md.write_text("\n".join(lines) + "\n")
     if a.csv:
