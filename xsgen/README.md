@@ -531,7 +531,8 @@ reports attenuation lengths:
 
 - **Check 1:** `concrete_ordinary`, sources at 200 MeV and 1 GeV (`--energies`; a source
   above the top edge uses the top group, noted in the report), compared with NCRP 144
-  λ = 117 g/cm² (`--ref`); ratio and error factor exp[ρx(1/λ_v1 − 1/λ_ref)] at 1, 2, 3 m.
+  λ = 117 g/cm² (`--ref`); ratio and error factor exp[ρx(1/λ_v1 − 1/λ_ref)] at 1, 2, 3 m
+  (= reference / v1 fluence; < 1 means v1 overestimates the deep fluence).
 - **Check 2:** `water`, `polyethylene` (`--low-materials`), 2 MeV source (`--low-energy`),
   compared with the fission-spectrum removal cross section where known (water
   0.103 cm²/g; add others with `--low-ref '{"polyethylene": 0.12}'`). Indicative only.
@@ -542,7 +543,13 @@ data (`sigma_tr`, `nu_scatter_matrix_tc`), as a 1D transport solver would reach 
 from the source: κ solves s(κ) = 0, s = dominant eigenvalue of
 Sᵀ − diag(κ / artanh(κ/Σ_tr,g)) over the groups at or below the source group (monotone in
 κ, bisection; negative transport-corrected diagonals allowed). If no root exists below
-min Σ_tr the result is uncollided-limited (κ = min Σ_tr, flagged). The equilibrium
+min Σ_tr the result is uncollided-limited (κ = min Σ_tr, flagged). Two brackets are
+reported in the `method` column (`--methods`): `p0`, the same mode with σ_t and the
+uncorrected `nu_scatter_matrix` (all collisions isotropic: λ too short), and `sa`,
+straight-ahead over the groups ≥ 20 MeV, κ = −(dominant eigenvalue of Sᵀ − diag σ_t)
+(no angular spreading: λ too long). `tc` is skipped with a reason where σ_tr ≤ 0: at
+high energy νΣ_s exceeds σ_t (several neutrons per collision), and σ_t − μ̄·νΣ_s goes
+negative (concrete above ~500 MeV). The equilibrium
 spectrum does not change with depth, so fluence and dose lengths are the same. The
 report also gives the mean energy and > 20 MeV fraction of that spectrum.
 

@@ -16,6 +16,15 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 - [x] Step 9: regression tests and example files
 - [x] Step 10: quick-check attenuation benchmark (design §14, `tools/quick_check.py`)
 
+## Found by the quick check (design §14, 2026-12-11)
+
+- [ ] **Transport correction fails above ~100 MeV** — with several neutrons per collision
+  σ_tr = σ_t − μ̄·νΣ_s → 0 or < 0 (concrete groups 110–111); v1 λ in concrete is 210 g/cm²
+  at 100 MeV, 358 at 200 MeV, undefined at 1 GeV vs NCRP 117 (straight-ahead with the same
+  data: 111). Needs P1+ matrices (§13) or a different correction at high energy.
+- [ ] **Water/polyethylene to 1 GeV stop on "upscatter above the thermal cutoff"** (group 107,
+  ~237 MeV; H1 MT5 from the converted JENDL/HE law 61, which already warns ν·Ē' > E + Q).
+
 ## Open questions (design §9)
 
 - [x] Eu/Co impurities: no data above 20 MeV in some libraries — `options.missing_nuclide_data` (error | drop)

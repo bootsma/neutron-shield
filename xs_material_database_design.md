@@ -458,7 +458,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
 8. ✅ JENDL/HE-2007 → extend cross sections and transfer matrices to 1 GeV. Done without an ACE provider: the ENDF-6 files are processed by NJOY to OpenMC HDF5 (`scripts/process_jendl_he.py`; H1's LAW 7 MT201 neutrons converted to lab law 61 on MT5) and read by a second `openmc_hdf5` provider (`examples/data_sources_1gev.yaml`). The law inventory above 20 MeV needs no new laws (elastic, 3, 4, 9, 61 CM/lab). Missing nuclides (H2, O17, O18, B, Eu) follow `options.missing_nuclide_data` (error | drop, recorded in output and REPORT.md).
 9. ✅ Regression tests and example files: golden values `tests/data/regression.json` (`tools/update_regression.py`, `tests/test_regression.py`), JENDL/HE tests (`tests/test_jendl_he.py`), `missing_nuclide_data` tests, `examples/group_edges_1gev.txt`.
-10. ✅ Quick-check benchmark script (§14): `tools/quick_check.py`, reads only xsgen HDF5 output; the solver run of Check 1 is replaced by the deep-penetration (asymptotic) transport mode of the P0 transport-corrected data (see §14).
+10. ✅ Quick-check benchmark script (§14): `tools/quick_check.py`, reads only xsgen HDF5 output; the solver run of Check 1 is replaced by the deep-penetration (asymptotic) transport mode of the P0 transport-corrected data (see §14); first result: the transport correction fails above ~100 MeV (§14).
 
 ## 12. Acceptance Criteria
 
@@ -495,7 +495,18 @@ Secondary neutrons are handled in v1 by route A (§7.4). Remaining planned impro
 
 Goal: measure how far v1 is from reality on a case with a known answer. Script: `tools/quick_check.py` (usage and method: `xsgen/README.md` §14).
 
-**As implemented (no solver needed):** Checks 1 and 2 use the asymptotic attenuation length that a 1D transport solver with these data would reach deep in an infinite homogeneous medium: the discrete spatial mode $\phi_g(x,\mu)=\psi_g(\mu)e^{-\kappa x}$ with isotropic transport-corrected scattering ($\Sigma_g$ = `sigma_tr`, $S$ = `nu_scatter_matrix_tc`), i.e. the root $\kappa$ of $s(\kappa)=0$, $s$ = dominant eigenvalue of $S^T - \mathrm{diag}(\kappa/\operatorname{artanh}(\kappa/\Sigma_g))$, using only the groups at or below the source group. This is the limit of steps 2–4 of Check 1 (fit beyond ~100 cm); fluence and dose lengths are equal in this mode, so no ICRP 116 coefficients are needed. A run of the real solver on the same case (steps 2–4 as written) remains useful to check the solver itself and the build-up region.
+**As implemented (no solver needed):** Checks 1 and 2 use the asymptotic attenuation length that a 1D transport solver with these data would reach deep in an infinite homogeneous medium: the discrete spatial mode $\phi_g(x,\mu)=\psi_g(\mu)e^{-\kappa x}$ with isotropic transport-corrected scattering ($\Sigma_g$ = `sigma_tr`, $S$ = `nu_scatter_matrix_tc`), i.e. the root $\kappa$ of $s(\kappa)=0$, $s$ = dominant eigenvalue of $S^T - \mathrm{diag}(\kappa/\operatorname{artanh}(\kappa/\Sigma_g))$, using only the groups at or below the source group. This is the limit of steps 2–4 of Check 1 (fit beyond ~100 cm); fluence and dose lengths are equal in this mode, so no ICRP 116 coefficients are needed. A run of the real solver on the same case (steps 2–4 as written) remains useful to check the solver itself and the build-up region. Brackets reported with it: isotropic P0 without correction (λ too short) and straight-ahead above 20 MeV (λ too long). Note the error factor as defined below equals reference/v1 fluence (< 1: v1 overestimates the deep fluence).
+
+**First result (2026-12-11, `concrete_ordinary`, `examples/data_sources_1gev.yaml`, `examples/group_edges_1gev.txt`, 112 groups):**
+
+| source | P0 transport-corrected (v1) | P0 uncorrected | straight-ahead ≥ 20 MeV |
+|---|---|---|---|
+| 100 MeV | 210 g/cm² (1.8×) | 51 | 98 |
+| 200 MeV | 358 g/cm² (3.1×, uncollided-limited) | 69 | 111 |
+| 500 MeV | 5900 g/cm² (uncollided-limited) | 72 | 111 |
+| 1 GeV | undefined: σ_tr < 0 in groups 110–111 | 72 | 111 |
+
+The library data are consistent with NCRP 144 (straight-ahead 111 vs 117 g/cm²), but the P0 transport correction fails above ~100 MeV: with several neutrons per collision, μ̄·νΣ_s approaches or exceeds σ_t, σ_tr → 0 or < 0, and the deep fluence is overestimated by orders of magnitude at 2–3 m (error factor 0.07 at 2 m for 200 MeV). High-energy groups need a different angular treatment (P1+ matrices, §13, or a correction limited to elastic scattering) before v1 can be trusted above ~100 MeV.
 
 ### Check 1 — High-energy attenuation length in concrete (main check)
 

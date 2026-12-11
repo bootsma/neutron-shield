@@ -51,6 +51,19 @@ def test_downscatter_slowest_group_wins_and_groups_above_source_excluded():
     assert how2 == "uncollided" and k2 == pytest.approx(0.2)
 
 
+def test_straight_ahead_and_negative_sigma_tr():
+    # one group: straight-ahead kappa = Sigma_t - S_gg
+    k, _ = qc.straight_ahead_kappa(np.array([1.0]), np.array([[0.4]]))
+    assert k == pytest.approx(0.6)
+    # groups below bottom_group are ignored (a slow low-energy mode does not win)
+    k, spec = qc.straight_ahead_kappa(np.array([0.01, 1.0]), np.array([[0.0, 0.0], [0.5, 0.4]]), 1, bottom_group=1)
+    assert k == pytest.approx(0.6) and spec[0] == 0
+    with pytest.raises(ValueError, match="non-positive Sigma"):
+        qc.asymptotic_kappa(np.array([0.5, -0.01]), np.zeros((2, 2)))
+    # source below the bad group is fine
+    assert qc.asymptotic_kappa(np.array([0.5, -0.01]), np.zeros((2, 2)), top_group=0)[0] == pytest.approx(0.5)
+
+
 def test_supercritical_raises():
     with pytest.raises(ValueError, match="subcritical"):
         qc.asymptotic_kappa(np.array([1.0]), np.array([[1.2]]))
@@ -73,6 +86,8 @@ def _write(path: Path, name: str, density: float, sigma, S, edges):
         f["group_edges"] = edges
         f["sigma_tr"] = sigma
         f["nu_scatter_matrix_tc"] = S
+        f["sigma_t"] = sigma
+        f["nu_scatter_matrix"] = S
         f.attrs["material"] = name
         f.attrs["density_g_cm3"] = density
         f.attrs["group_order"] = "ascending"
@@ -90,7 +105,8 @@ def test_cli_on_synthetic_files(tmp_path, capsys):
     text = md.read_text()
     assert "check1" in text and "check2" in text and "polyethylene" in text  # skipped, not found
     rows = csvp.read_text().splitlines()
-    assert len(rows) == 1 + 3  # 2 energies for check 1 + water
-    lam = float(rows[1].split(",")[4])
+    assert len(rows) == 1 + 3 * 3  # (2 energies for check 1 + water) x 3 methods
+    assert rows[1].split(",")[1] == "tc"
+    lam = float(rows[1].split(",")[5])
     k, _, _ = qc.asymptotic_kappa(sigma, S, 2)
     assert lam == pytest.approx(2.3 / k)

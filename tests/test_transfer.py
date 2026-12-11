@@ -235,3 +235,18 @@ def test_stacked_tabular_matches_individual():
               start=Kernel(np.zeros(len(FINE) - 1), 0.0, 0.0))
     np.testing.assert_allclose(stacked.p0, ref.p0, atol=1e-12)
     assert stacked.ebar == pytest.approx(ref.ebar) and stacked.mu1 == pytest.approx(ref.mu1, rel=1e-3)
+
+
+def test_incident_interpolation_multiple_regions_same_scheme():
+    from xsgen.transfer.tables import TransferError, check_single_region, incident_index
+
+    # JENDL/HE Si28 MT16: two lin-lin regions split at a duplicated energy
+    assert check_single_region([4, 6], [2, 2], "x") is False
+    assert check_single_region([3, 5], [1, 1], "x") is True
+    with pytest.raises(TransferError):
+        check_single_region([3, 5], [1, 2], "x")
+    energy = np.array([1.0, 2.0, 3.0, 3.0, 4.0, 4.0])
+    assert incident_index(energy, 2.5) == (1, 0.5)
+    assert incident_index(energy, 3.0) == (3, 0.0)  # upper side of the discontinuity
+    assert incident_index(energy, 3.5) == (3, 0.5)
+    assert incident_index(energy, 4.0) == (4, 1.0)  # duplicated last energy: no division by zero

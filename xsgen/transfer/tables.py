@@ -426,12 +426,20 @@ def incident_index(energy: np.ndarray, e: float) -> tuple[int, float]:
     if e > energy[-1]:
         return n - 2, 1.0
     i = int(np.clip(np.searchsorted(energy, e, side="right") - 1, 0, n - 2))
-    return i, float((e - energy[i]) / (energy[i + 1] - energy[i]))
+    de = energy[i + 1] - energy[i]
+    if de <= 0:  # duplicated energy (discontinuity) at the end of the table
+        return i, 1.0
+    return i, float((e - energy[i]) / de)
 
 
 def check_single_region(breakpoints, interpolation, what: str) -> bool:
-    """True for histogram, False for lin-lin incident interpolation; other schemes are errors."""
+    """True for histogram, False for lin-lin incident interpolation; other schemes are errors.
+
+    Several regions are accepted when they all use the same scheme (ENDF splits a table
+    at a discontinuity, e.g. JENDL/HE Si28 MT16): the regions then interpolate exactly as
+    one region, with the duplicated energy handled by ``incident_index``.
+    """
     interp = list(interpolation)
-    if len(interp) != 1 or interp[0] not in (1, 2):
+    if not interp or len(set(interp)) != 1 or interp[0] not in (1, 2):
         raise TransferError(f"{what}: incident-energy interpolation {interp} (breakpoints {list(breakpoints)}) not supported")
     return interp[0] == 1

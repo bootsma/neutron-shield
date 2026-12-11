@@ -5,4 +5,5 @@ __pycache__/
 build/
 dist/
 xs_out/
+xs_1gev/
 *:Zone.Identifier
