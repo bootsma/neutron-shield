@@ -23,7 +23,10 @@ ASSUMPTIONS: dict[str, str] = {
           "kernel below 400 kT and S(alpha,beta) below the TSL upper energy; target at rest above",
     "A4": "transport correction from the P1 moment of the same kernels (diagonal of "
           "nu_scatter_matrix_tc); isotropic-CM elastic fallback listed in mu_bar_fallback_nuclides; "
-          "negative corrected diagonals allowed (negative_tc_diagonal_groups)",
+          "negative corrected diagonals allowed (negative_tc_diagonal_groups); above "
+          "transport_correction_cap_eV (20 MeV) the correction is capped at the in-group production "
+          "nu_scatter_matrix[g, g] (tc_capped_groups), because secondary neutrons make "
+          "mu_bar * nu_sigma_s exceed sigma_t there",
     "A5": "impurities ppm by weight; main composition scaled by (1 - sum w_imp)",
     "A6": "sigma_a = sigma_t - sigma_s = reactions with no outgoing neutron",
     "A7": "secondary neutrons only as described by the evaluated library",
@@ -113,6 +116,8 @@ def write_group_xs(
             a["scattering_correction"] = "transport_corrected"
             a["thermal_cutoff_eV"] = ti["thermal_cutoff_eV"]
             a["negative_tc_diagonal_groups"] = np.array(ti["negative_tc_diagonal_groups"], dtype=int)
+            a["transport_correction_cap_eV"] = ti["transport_correction_cap_eV"]
+            a["tc_capped_groups"] = np.array(ti["tc_capped_groups"], dtype=int)
             a["mu_bar_fallback_nuclides"] = json.dumps(ti["mu_bar_fallback_nuclides"])
             a["row_sum_max_relative_deviation"] = ti["row_sum_max_relative_deviation"]
             a["transfer_warnings"] = json.dumps(ti["warnings"])

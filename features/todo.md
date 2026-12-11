@@ -18,7 +18,7 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 
 ## Found by the quick check (design §14, 2026-12-11)
 
-- [ ] **Transport correction fails above ~100 MeV** — with several neutrons per collision
+- [x] **Transport correction fails above ~100 MeV** (fixed: capped at the in-group production above 20 MeV, design §7.2; concrete λ 111 g/cm²) — with several neutrons per collision
   σ_tr = σ_t − μ̄·νΣ_s → 0 or < 0 (concrete groups 110–111); v1 λ in concrete is 210 g/cm²
   at 100 MeV, 358 at 200 MeV, undefined at 1 GeV vs NCRP 117 (straight-ahead with the same
   data: 111). Needs P1+ matrices (§13) or a different correction at high energy.

@@ -85,7 +85,15 @@ def test_material_consistency(results, name):
     np.testing.assert_allclose(s.sum(axis=1), xs["sigma_s"], rtol=1e-12)
     np.testing.assert_allclose(xs["sigma_a"], xs["sigma_t"] - xs["sigma_s"], rtol=1e-12, atol=1e-15)
     assert (xs["sigma_a"] >= 0).all()
-    np.testing.assert_allclose(xs["sigma_tr"], xs["sigma_t"] - xs["mu_bar"] * p.sum(axis=1), rtol=1e-12)
+    full = xs["mu_bar"] * p.sum(axis=1)
+    corr = np.diag(p) - np.diag(r.matrices["nu_scatter_matrix_tc"])
+    np.testing.assert_allclose(xs["sigma_tr"], xs["sigma_t"] - corr, rtol=1e-12)
+    keep = np.ones(len(full), dtype=bool)
+    keep[r.transfer_info["tc_capped_groups"]] = False
+    np.testing.assert_allclose(corr[keep], full[keep], rtol=1e-12)
+    capped = r.edges[:-1][r.transfer_info["tc_capped_groups"]]
+    assert (capped >= 2e7 * (1 - 1e-12)).all()  # cap only above 20 MeV
+    assert (xs["sigma_tr"] > 0).all()
     assert (s >= -1e-15).all() and (p >= -1e-15).all()
     off = ~np.eye(len(tc), dtype=bool)
     np.testing.assert_array_equal(tc[off], p[off])

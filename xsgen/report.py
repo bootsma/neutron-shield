@@ -69,8 +69,17 @@ def material_checks(r: GroupResult) -> list[Check]:
         f"largest deviation before row renormalization {dev:.1e} (limit 1e-4; enforced)")
     d = _rel(s.sum(axis=1), xs["sigma_s"])
     add("sigma_s = row sums of scatter_matrix", d < 1e-10, f"max relative difference {d:.1e}")
-    d = _rel(xs["sigma_tr"], xs["sigma_t"] - xs["mu_bar"] * p.sum(axis=1))
-    add("sigma_tr = sigma_t - mu_bar * nu_sigma_s", d < 1e-10, f"max relative difference {d:.1e}")
+    corr = np.diag(p) - np.diag(tc)
+    d = _rel(xs["sigma_tr"], xs["sigma_t"] - corr)
+    add("sigma_tr = sigma_t - (diagonal of nu_scatter_matrix - nu_scatter_matrix_tc)", d < 1e-10,
+        f"max relative difference {d:.1e}")
+    full = xs["mu_bar"] * p.sum(axis=1)
+    keep = np.ones(len(full), dtype=bool)
+    keep[ti.get("tc_capped_groups", [])] = False
+    d = _rel(corr[keep], full[keep]) if keep.any() else 0.0
+    add("correction = mu_bar * nu_sigma_s outside tc_capped_groups", d < 1e-10,
+        f"max relative difference {d:.1e}; capped (> {ti.get('transport_correction_cap_eV', 0):.3g} eV, "
+        f"in-group production): {len(ti.get('tc_capped_groups', []))} groups")
     add("Uncorrected matrices non-negative", bool((s >= -1e-15).all() and (p >= -1e-15).all()),
         f"min element {min(s.min(), p.min()):.2e}")
     off = ~np.eye(len(tc), dtype=bool)

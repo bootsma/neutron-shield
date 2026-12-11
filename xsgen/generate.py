@@ -37,6 +37,12 @@ NO_NEUTRON_OUT = "sigma_no_neutron_out"
 #: Matrix row sums must match sigma_t - sigma_a to this relative tolerance before renormalization.
 ROW_SUM_RTOL = 1e-4
 
+#: Above this energy the transport correction is capped at the in-group production
+#: (min(mu_bar * nu_sigma_s, nu_scatter_matrix[g, g])). Several secondary neutrons per collision
+#: make mu_bar * nu_sigma_s exceed sigma_t (sigma_tr < 0); the cap keeps only the forward
+#: scattering that stays in its group. Below it the full correction is kept (validated, §7.5).
+TC_CAP_EMIN_EV = 2e7
+
 #: TSL data are only requested from providers whose range starts below this energy.
 TSL_PROVIDER_EMIN_LIMIT = 100.0  # eV
 
@@ -292,13 +298,18 @@ def _finish_matrices(result: GroupResult, acc: dict, den: np.ndarray, info: dict
 
     nu_sigma_s = prod.sum(axis=1)
     mu_bar = np.where(nu_sigma_s > 0, s1 / np.where(nu_sigma_s > 0, nu_sigma_s, 1.0), 0.0)
+    high = edges[:-1] >= TC_CAP_EMIN_EV * (1 - 1e-12)
+    correction = np.where(high, np.minimum(s1, np.diag(prod)), s1)
+    capped = np.where(high & (np.diag(prod) < s1))[0]
     tc = prod.copy()
-    tc[np.diag_indices_from(tc)] -= s1
+    tc[np.diag_indices_from(tc)] -= correction
     xs["sigma_s"] = sigma_s
     xs["sigma_a"] = sigma_a
-    xs["sigma_tr"] = xs["sigma_t"] - s1
+    xs["sigma_tr"] = xs["sigma_t"] - correction
     xs["mu_bar"] = mu_bar
     result.matrices = {"scatter_matrix": count, "nu_scatter_matrix": prod, "nu_scatter_matrix_tc": tc}
+    info["transport_correction_cap_eV"] = TC_CAP_EMIN_EV
+    info["tc_capped_groups"] = [int(g) for g in capped]
     info["negative_tc_diagonal_groups"] = [int(g) for g in np.where(np.diag(tc) < 0)[0]]
     info["row_sum_max_relative_deviation"] = float(abs(dev[worst]))
     result.transfer_info = info

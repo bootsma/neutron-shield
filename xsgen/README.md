@@ -392,6 +392,12 @@ nuclide, keyed by the weighting's data) and computed in parallel over nuclides.
   ≤ 5·10⁻⁵: non-lin-lin TSL cross sections and the step at E_TSL are integrated on
   slightly different grids); the residual is removed by scaling the row.
 - νΣ_s,g = Σ_g′ νΣ_s(g→g′); μ̄_g = Σ_s1,g / νΣ_s,g.
+- **Cap above 20 MeV:** with several secondary neutrons per collision, Σ_s1 can
+  exceed Σ_t (σ_tr < 0 in concrete above ~500 MeV). Above `TC_CAP_EMIN_EV` = 20 MeV
+  the correction is min(Σ_s1,g, νΣ_s(g→g)): only in-group scattering is treated as
+  "not scattered". Attributes `transport_correction_cap_eV`, `tc_capped_groups`.
+  Not applied below 20 MeV, where hydrogen's scatters mostly leave the group and the
+  full correction is the validated one. Quick check: concrete λ 111 vs NCRP 117 g/cm².
 - **Transport correction** (A4): Σ_tr,g = Σ_t,g − Σ_s1,g, and
   `nu_scatter_matrix_tc` = `nu_scatter_matrix` with Σ_s1,g subtracted from the
   diagonal. A P0 matrix alone treats scattering as isotropic and overstates
@@ -465,7 +471,7 @@ Datasets (all 1/cm unless noted; G groups, ascending):
 | `sigma_capture` | G | (n,γ), MT102 |
 | `sigma_s` | G | reactions with an outgoing neutron (row sums of `scatter_matrix`) |
 | `sigma_a` | G | reactions without an outgoing neutron |
-| `sigma_tr` | G | Σ_t − Σ_s1 |
+| `sigma_tr` | G | Σ_t − Σ_s1; above 20 MeV Σ_t − min(Σ_s1, νΣ_s(g→g)) (§8) |
 | `mu_bar` | G | Σ_s1/νΣ_s (dimensionless) |
 | `scatter_matrix` | G×G | reaction count, [from, to] |
 | `nu_scatter_matrix` | G×G | neutron production, [from, to] |
@@ -514,7 +520,7 @@ Runtime for the five example materials (100 groups, 8-core laptop): about 1.5 mi
 | A1 | weighting 1/E | `--weighting flat/file` |
 | A2 | 100 log-uniform groups | `--groups`, `--group-edges` |
 | A3 | P0 matrices from library distributions; free gas < 400 kT; S(α,β) < E_TSL | P1+ matrices (future) |
-| A4 | transport correction from the same kernels' P1 moment; negative diagonals allowed | — |
+| A4 | transport correction from the same kernels' P1 moment, capped at the in-group production above 20 MeV; negative diagonals allowed | `TC_CAP_EMIN_EV` |
 | A5 | impurities in ppm by weight, main composition rescaled | `materials.py` |
 | A6 | σ_a = reactions without outgoing neutrons | — |
 | A7 | secondary neutrons only as in the evaluated library | other library/model |
@@ -553,7 +559,8 @@ uncorrected `nu_scatter_matrix` (all collisions isotropic: λ too short), and `s
 straight-ahead over the groups ≥ 20 MeV, κ = −(dominant eigenvalue of Sᵀ − diag σ_t)
 (no angular spreading: λ too long). `tc` is skipped with a reason where σ_tr ≤ 0: at
 high energy νΣ_s exceeds σ_t (several neutrons per collision), and σ_t − μ̄·νΣ_s goes
-negative (concrete above ~500 MeV). The equilibrium
+negative (uncapped correction, concrete above ~500 MeV; xsgen now caps it above
+20 MeV, §8, so `tc` stays valid). The equilibrium
 spectrum does not change with depth, so fluence and dose lengths are the same. The
 report also gives the mean energy and > 20 MeV fraction of that spectrum.
 

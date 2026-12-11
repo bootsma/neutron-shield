@@ -254,7 +254,7 @@ Produces `xs_out/<material_name>.h5` (HDF5 via `h5py`):
 |---|---|---|---|
 | `group_edges` | G+1 | eV | Group boundaries (ascending; group index 0 = lowest energy) |
 | `sigma_t` | G | 1/cm | Total macroscopic (uncorrected) |
-| `sigma_tr` | G | 1/cm | Transport-corrected total: Σ_t − Σ_s1 (see §7.2) |
+| `sigma_tr` | G | 1/cm | Transport-corrected total: Σ_t − Σ_s1, capped at the in-group production above 20 MeV (see §7.2) |
 | `mu_bar` | G | — | Production-weighted mean lab cosine: Σ_s1,g / νΣ_s,g (`units` = "1") |
 | `sigma_s` | G | 1/cm | Reaction-count scattering out of group: elastic + every neutron-emitting reaction (= row sum of `scatter_matrix`) |
 | `sigma_a` | G | 1/cm | Σ_t − Σ_s: reactions with **no** outgoing neutron (capture, (n,p), (n,α)…; ≈ MT101 below 20 MeV) |
@@ -308,6 +308,8 @@ $$\mu_{lab} = \frac{1 + A\mu_{cm}}{\sqrt{A^2 + 2A\mu_{cm} + 1}}$$
 **Fallback:** if a nuclide has no elastic angular data, use isotropic CM (μ̄_lab = 2/(3A)), log a warning, and list the nuclide in `mu_bar_fallback_nuclides`. Missing distributions for any **other** neutron-emitting reaction are an error.
 
 **Negative diagonals:** with ~7 groups/decade, hydrogenous materials have μ̄ ≈ 2/3 but only ~15–30 % of scatters stay in-group, so the corrected diagonal goes negative. This is standard and allowed; the affected groups are listed in attribute `negative_tc_diagonal_groups`.
+
+**Cap above 20 MeV:** above 20 MeV a collision can emit several forward-going neutrons, mostly into lower groups, and μ̄·νΣ_s approaches or exceeds Σ_t (Σ_tr → 0 or < 0 in concrete above ~500 MeV). Subtracting that from the source group's diagonal is wrong bookkeeping: only neutrons that stay in the group can be treated as "not scattered". Above `transport_correction_cap_eV` = 20 MeV the correction is therefore $\min(\Sigma_{s1,g},\ \nu\Sigma_s(g\to g))$; the capped groups are listed in `tc_capped_groups`. Below 20 MeV the full correction is kept (capping there would undo most of the correction for hydrogen, whose scatters mostly leave the group). Measured with the quick check (§14): concrete λ = 111 g/cm² vs NCRP 117. A P_L treatment (§13) remains the rigorous alternative.
 
 Both corrected and uncorrected quantities are written so the solver can choose (diffusion: $D_g = 1/(3\Sigma_{tr,g})$; S_N: use `sigma_tr` + `nu_scatter_matrix_tc`).
 
@@ -458,7 +460,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
 8. ✅ JENDL/HE-2007 → extend cross sections and transfer matrices to 1 GeV. Done without an ACE provider: the ENDF-6 files are processed by NJOY to OpenMC HDF5 (`scripts/process_jendl_he.py`; H1's LAW 7 MT201 neutrons converted to lab law 61 on MT5) and read by a second `openmc_hdf5` provider (`examples/data_sources_1gev.yaml`). The law inventory above 20 MeV needs no new laws (elastic, 3, 4, 9, 61 CM/lab). Missing nuclides (H2, O17, O18, B, Eu) follow `options.missing_nuclide_data` (error | drop, recorded in output and REPORT.md).
 9. ✅ Regression tests and example files: golden values `tests/data/regression.json` (`tools/update_regression.py`, `tests/test_regression.py`), JENDL/HE tests (`tests/test_jendl_he.py`), `missing_nuclide_data` tests, `examples/group_edges_1gev.txt`.
-10. ✅ Quick-check benchmark script (§14): `tools/quick_check.py`, reads only xsgen HDF5 output; the solver run of Check 1 is replaced by the deep-penetration (asymptotic) transport mode of the P0 transport-corrected data (see §14); first result: the transport correction fails above ~100 MeV (§14).
+10. ✅ Quick-check benchmark script (§14): `tools/quick_check.py`, reads only xsgen HDF5 output; the solver run of Check 1 is replaced by the deep-penetration (asymptotic) transport mode of the P0 transport-corrected data (see §14); first result: the uncapped transport correction failed above ~100 MeV; capped at the in-group production above 20 MeV (§7.2), concrete λ = 111 g/cm² vs NCRP 117 (§14).
 
 ## 12. Acceptance Criteria
 
@@ -466,7 +468,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 - Invalid inputs (bad symbol, duplicate element/nuclide, unknown TSL/provider, coverage gap) raise clear errors.
 - Weight↔atom conversion and N_i match hand calculations for water and B₄C.
 - Water thermal (0.0253 eV) cross sections agree with OpenMC-computed reference within tolerance.
-- `sigma_s` equals row sums of `scatter_matrix`; `sigma_a` = `sigma_t` − `sigma_s` ≥ 0; `sigma_tr` = `sigma_t` − `mu_bar`·(row sums of `nu_scatter_matrix`); all cross sections and all elements of the uncorrected matrices non-negative (only the diagonal of `nu_scatter_matrix_tc` may be negative).
+- `sigma_s` equals row sums of `scatter_matrix`; `sigma_a` = `sigma_t` − `sigma_s` ≥ 0; `sigma_tr` = `sigma_t` − `mu_bar`·(row sums of `nu_scatter_matrix`) below 20 MeV and `sigma_t` − min(that correction, in-group production) above (§7.2); all cross sections and all elements of the uncorrected matrices non-negative (only the diagonal of `nu_scatter_matrix_tc` may be negative).
 - Transfer self-checks (§7.4) pass for every example material.
 - Route-B comparison (§7.5) passes for H1/water, O16, C12, Fe, and `concrete_ordinary` ≤ 20 MeV.
 - Collapse test: a constant σ(E) gives the same constant group values for any weighting.
@@ -507,6 +509,8 @@ Goal: measure how far v1 is from reality on a case with a known answer. Script: 
 | 1 GeV | undefined: σ_tr < 0 in groups 110–111 | 72 | 111 |
 
 The library data are consistent with NCRP 144 (straight-ahead 111 vs 117 g/cm²), but the P0 transport correction fails above ~100 MeV: with several neutrons per collision, μ̄·νΣ_s approaches or exceeds σ_t, σ_tr → 0 or < 0, and the deep fluence is overestimated by orders of magnitude at 2–3 m (error factor 0.07 at 2 m for 200 MeV). High-energy groups need a different angular treatment (P1+ matrices, §13, or a correction limited to elastic scattering) before v1 can be trusted above ~100 MeV.
+
+**After capping the correction at the in-group production above 20 MeV (§7.2), same data:** v1 λ = 98 g/cm² at 100 MeV (0.84×) and 111 g/cm² at 200 MeV, 500 MeV and 1 GeV (0.95×; error factor 1.12 / 1.25 / 1.40 at 1 / 2 / 3 m, i.e. v1 underestimates the deep fluence by up to 40 % at 3 m). Above 20 MeV the capped diagonal is zero, so the deep mode equals the straight-ahead result of the in-group part. Water with a 2 MeV source on the same 112-group structure: 9.33 cm vs 9.71 cm from the removal cross section (0.96×; 0.81× on 100 log-uniform groups to 20 MeV, so Check 2 is sensitive to the group structure).
 
 ### Check 1 — High-energy attenuation length in concrete (main check)
 
