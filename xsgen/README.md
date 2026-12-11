@@ -415,11 +415,15 @@ Run for every material; "error" stops the run.
 | no upscatter from groups above the thermal cutoff (10⁻⁶) | error |
 | no negative cross sections or (uncorrected) matrix elements | error |
 | energy balance ν·Ē′ ≤ E + Q (2 % of E) | warning |
+| outgoing E′ above the incident E (outside the thermal range) | moved to the incident group, warning (> 10⁻⁹ of a kernel) |
 
 The energy-balance check fails for **library** reasons, which xsgen reproduces as
 OpenMC does: just above threshold, ENDF/B-VIII.0 tabulates MT91 outgoing energies
 far above E + Q for ⁵⁴,⁵⁶,⁵⁸Fe and ⁵⁹Co (and ¹⁵³Eu, ¹⁸O MT17). Their cross sections
-are tiny there. All checks and warnings appear in `REPORT.md`.
+are tiny there. Outgoing energies above E occur in JENDL/HE H1 MT5 (converted
+from LAW 7): at its 279 MeV threshold the table reaches 350 MeV (15 % of the
+kernel above E); that probability is moved to the incident group, which keeps
+counts and production and avoids upscatter. All checks and warnings appear in `REPORT.md`.
 
 ## 10 Verification against Monte Carlo
 
@@ -457,7 +461,7 @@ Datasets (all 1/cm unless noted; G groups, ascending):
 | `group_edges` | G+1 | eV |
 | `sigma_t` | G | total |
 | `sigma_elastic` | G | MT2, or bound elastic + inelastic below E_TSL |
-| `sigma_nonelastic` | G | MT3 (σ_t = σ_elastic + σ_nonelastic) |
+| `sigma_nonelastic` | G | σ_t − σ_elastic, free-atom (not the stored MT3: processed JENDL/HE Si28 has an MT3 that is wrong between 20 and 22 MeV) |
 | `sigma_capture` | G | (n,γ), MT102 |
 | `sigma_s` | G | reactions with an outgoing neutron (row sums of `scatter_matrix`) |
 | `sigma_a` | G | reactions without an outgoing neutron |

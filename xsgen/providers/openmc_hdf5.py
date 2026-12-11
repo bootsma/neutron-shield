@@ -168,6 +168,11 @@ class OpenMCHDF5Provider(CrossSectionProvider):
     def micro(self, key, reaction, energy, temperature=293.6, tsl=None):
         energy = self._check_energies(energy)
         mt = REACTION_MT.get(reaction)  # None: NO_NEUTRON_OUT
+        if reaction is Reaction.NONELASTIC:
+            # total - elastic rather than the stored MT3: some processed JENDL/HE files carry an
+            # MT3 that disagrees with MT1 - MT2 just above 20 MeV (Si28: 0 at 20 MeV, ramp to 22 MeV)
+            return np.maximum(self._free_xs(key, 1, energy, temperature)
+                              - self._free_xs(key, 2, energy, temperature), 0.0)
         xs = self._free_xs(key, mt, energy, temperature)
         if tsl is None or reaction not in (Reaction.ELASTIC, Reaction.TOTAL):
             return xs

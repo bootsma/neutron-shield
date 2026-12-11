@@ -222,6 +222,12 @@ def integrate_component(
     nodes = _kernel_nodes(comp, edges, grid_lo[0], grid_hi[-1])
     nodes, p0, mu1, ebar = refine_nodes(comp.kernel, nodes)
     warning = _check_kernels(comp, nodes, p0, ebar)
+    if comp.q is not None:  # not thermal: no outgoing energy above E
+        p0, cap = cap_above_incident(p0, nodes, edges)
+        if cap:
+            cap = f"{comp.name}: {cap}"
+            log.warning(cap)
+            warning = cap if warning is None else f"{warning}; {cap}"
 
     j = np.clip(np.searchsorted(nodes, mid, side="right") - 1, 0, max(nodes.size - 2, 0))
     if nodes.size == 1:
@@ -237,6 +243,31 @@ def integrate_component(
     np.add.at(wp, (group, j), num * nu * (1 - t))
     np.add.at(wp, (group, j1), num * nu * t)
     return wc @ p0, wp @ p0, wp @ mu1, warning
+
+
+def cap_above_incident(p0: np.ndarray, nodes: np.ndarray, edges: np.ndarray, tol: float = 1e-9) -> tuple[np.ndarray, str | None]:
+    """Move outgoing probability in groups above the incident energy into the incident group.
+
+    Outside the thermal range E' > E is unphysical; it comes from library tables (e.g. JENDL/HE
+    H1 MT5, converted from LAW 7, at its 279 MeV threshold tabulates E' up to 350 MeV). Counts and
+    production are kept; only the outgoing group changes. Returns the message when more than
+    `tol` of a kernel moved.
+    """
+    G = len(edges) - 1
+    gE = np.clip(np.searchsorted(edges, nodes, side="left") - 1, 0, G - 1)  # E on an edge: group below
+    above = np.arange(G)[None, :] > gE[:, None]
+    moved = np.where(above, p0, 0.0).sum(axis=1)
+    if not (moved > 0).any():
+        return p0, None
+    p0 = np.where(above, 0.0, p0)
+    p0[np.arange(len(nodes)), gE] += moved
+    bad = moved > tol
+    if not bad.any():
+        return p0, None
+    i = int(np.argmax(moved))
+    return p0, (f"outgoing energy above E at {int(bad.sum())} of {len(nodes)} incident nodes in "
+                f"[{nodes[bad].min():.4g}, {nodes[bad].max():.4g}] eV (max {moved[i]:.3g} of the kernel at "
+                f"E={nodes[i]:.4g} eV), moved to the incident group (library data)")
 
 
 def _check_kernels(comp: Component, nodes: np.ndarray, p0: np.ndarray, ebar: np.ndarray) -> str | None:

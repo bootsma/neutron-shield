@@ -250,3 +250,17 @@ def test_incident_interpolation_multiple_regions_same_scheme():
     assert incident_index(energy, 3.0) == (3, 0.0)  # upper side of the discontinuity
     assert incident_index(energy, 3.5) == (3, 0.5)
     assert incident_index(energy, 4.0) == (4, 1.0)  # duplicated last energy: no division by zero
+
+
+def test_cap_above_incident_moves_probability_to_incident_group():
+    from xsgen.transfer.matrix import cap_above_incident
+
+    edges = np.array([1.0, 10.0, 100.0, 1000.0])
+    nodes = np.array([10.0, 50.0, 500.0])
+    p0 = np.array([[0.5, 0.5, 0.0],    # E on the 10 eV edge: E' in group 1 is above E
+                   [0.2, 0.7, 0.1],    # 0.1 above E = 50 eV
+                   [0.1, 0.2, 0.7]])   # nothing above
+    out, msg = cap_above_incident(p0, nodes, edges)
+    np.testing.assert_allclose(out, [[1.0, 0.0, 0.0], [0.2, 0.8, 0.0], [0.1, 0.2, 0.7]])
+    assert "2 of 3" in msg
+    assert cap_above_incident(out, nodes, edges)[1] is None
