@@ -523,3 +523,32 @@ Runtime for the five example materials (100 groups, 8-core laptop): about 1.5 mi
 Further limitations: no fission; S(α,β) only where assigned (oxygen in water is
 free gas); above 20 MeV only the 105 JENDL/HE-2007 nuclides (no H2, O17, O18,
 B, Eu; see A12) and their data as evaluated (no in-house cascade model); library data are used as evaluated, including the energy-balance issues above.
+
+## 14 Quick check (design §14)
+
+`tools/quick_check.py` reads an xsgen output folder (no nuclear data, no solver) and
+reports attenuation lengths:
+
+- **Check 1:** `concrete_ordinary`, sources at 200 MeV and 1 GeV (`--energies`; a source
+  above the top edge uses the top group, noted in the report), compared with NCRP 144
+  λ = 117 g/cm² (`--ref`); ratio and error factor exp[ρx(1/λ_v1 − 1/λ_ref)] at 1, 2, 3 m.
+- **Check 2:** `water`, `polyethylene` (`--low-materials`), 2 MeV source (`--low-energy`),
+  compared with the fission-spectrum removal cross section where known (water
+  0.103 cm²/g; add others with `--low-ref '{"polyethylene": 0.12}'`). Indicative only.
+- Check 3 (Monte Carlo multi-shell comparison) is not automated.
+
+Method: the deep-penetration mode of the infinite medium with the P0 transport-corrected
+data (`sigma_tr`, `nu_scatter_matrix_tc`), as a 1D transport solver would reach it far
+from the source: κ solves s(κ) = 0, s = dominant eigenvalue of
+Sᵀ − diag(κ / artanh(κ/Σ_tr,g)) over the groups at or below the source group (monotone in
+κ, bisection; negative transport-corrected diagonals allowed). If no root exists below
+min Σ_tr the result is uncollided-limited (κ = min Σ_tr, flagged). The equilibrium
+spectrum does not change with depth, so fluence and dose lengths are the same. The
+report also gives the mean energy and > 20 MeV fraction of that spectrum.
+
+```bash
+python tools/quick_check.py xs_1gev/ --md xs_1gev/QUICK_CHECK.md --csv xs_1gev/quick_check.csv
+```
+
+Files must contain transfer matrices (not `--no-matrices`). Check 1 is only meaningful
+with data to 1 GeV (`examples/data_sources_1gev.yaml`).

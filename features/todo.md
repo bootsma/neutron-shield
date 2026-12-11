@@ -14,7 +14,7 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 
 - [x] Step 8: high-energy provider (JENDL/HE-2007 via NJOY → OpenMC HDF5) and transfer matrices 20 MeV–1 GeV
 - [x] Step 9: regression tests and example files
-- [ ] Step 10: quick-check attenuation benchmark (design §14)
+- [x] Step 10: quick-check attenuation benchmark (design §14, `tools/quick_check.py`)
 
 ## Open questions (design §9)
 

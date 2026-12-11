@@ -66,7 +66,7 @@ python tools/mgxs_compare.py --cases water fe --particles 50000 --csv cmp/   # d
 - [x] Step 7: OpenMC Monte Carlo reference comparisons for H1, water, O16, C12, Fe, concrete (all pass)
 - [x] Step 8: JENDL/HE-2007 above 20 MeV to 1 GeV (`scripts/process_jendl_he.py`, `examples/data_sources_1gev.yaml`, `options.missing_nuclide_data`)
 - [x] Step 9: regression tests (golden values, `tools/update_regression.py`), tests above 20 MeV and for `missing_nuclide_data`, example group structure `examples/group_edges_1gev.txt`
-- [ ] Step 10: quick-check attenuation benchmark — see design §11
+- [x] Step 10: quick-check attenuation benchmark (`tools/quick_check.py`, design §14)
 
 Transfer matrices are computed in parallel over nuclides (`-j`, default all CPUs). With
 many processes, set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` to avoid BLAS oversubscription.
@@ -79,3 +79,14 @@ python -m xsgen examples/materials.yaml --sources examples/data_sources.yaml --g
 
 Writes `xs_out/<material>.h5` and `xs_out/REPORT.md`, a record of the run: inputs and every
 library file read (with SHA-256), settings, assumptions, per-material checks and key values.
+
+Quick check (design §14) on an output folder — concrete attenuation length vs NCRP 144
+(117 g/cm²) at 200 MeV and 1 GeV, and a 2 MeV water/polyethylene sanity check; needs
+only the HDF5 files (generate them with transfer matrices, to 1 GeV for Check 1):
+
+```bash
+python -m xsgen examples/materials.yaml --sources examples/data_sources_1gev.yaml --group-edges examples/group_edges_1gev.txt --materials concrete_ordinary water polyethylene --out xs_1gev/
+python tools/quick_check.py xs_1gev/ --md xs_1gev/QUICK_CHECK.md --csv xs_1gev/quick_check.csv
+```
+
+Method and options: `xsgen/README.md` §14.

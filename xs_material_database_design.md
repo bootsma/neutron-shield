@@ -458,7 +458,7 @@ Each assumption must be implemented as a **config option or isolated function** 
 7. OpenMC MGXS reference runs and `test_vs_openmc.py` (§7.5) for the ≤20 MeV cases.
 8. ✅ JENDL/HE-2007 → extend cross sections and transfer matrices to 1 GeV. Done without an ACE provider: the ENDF-6 files are processed by NJOY to OpenMC HDF5 (`scripts/process_jendl_he.py`; H1's LAW 7 MT201 neutrons converted to lab law 61 on MT5) and read by a second `openmc_hdf5` provider (`examples/data_sources_1gev.yaml`). The law inventory above 20 MeV needs no new laws (elastic, 3, 4, 9, 61 CM/lab). Missing nuclides (H2, O17, O18, B, Eu) follow `options.missing_nuclide_data` (error | drop, recorded in output and REPORT.md).
 9. ✅ Regression tests and example files: golden values `tests/data/regression.json` (`tools/update_regression.py`, `tests/test_regression.py`), JENDL/HE tests (`tests/test_jendl_he.py`), `missing_nuclide_data` tests, `examples/group_edges_1gev.txt`.
-10. Quick-check benchmark script (§14).
+10. ✅ Quick-check benchmark script (§14): `tools/quick_check.py`, reads only xsgen HDF5 output; the solver run of Check 1 is replaced by the deep-penetration (asymptotic) transport mode of the P0 transport-corrected data (see §14).
 
 ## 12. Acceptance Criteria
 
@@ -493,7 +493,9 @@ Secondary neutrons are handled in v1 by route A (§7.4). Remaining planned impro
 
 ## 14. Quick-Check Benchmark (run before trusting any results)
 
-Goal: measure how far v1 is from reality on a case with a known answer. Script: `benchmarks/quick_check.py`.
+Goal: measure how far v1 is from reality on a case with a known answer. Script: `tools/quick_check.py` (usage and method: `xsgen/README.md` §14).
+
+**As implemented (no solver needed):** Checks 1 and 2 use the asymptotic attenuation length that a 1D transport solver with these data would reach deep in an infinite homogeneous medium: the discrete spatial mode $\phi_g(x,\mu)=\psi_g(\mu)e^{-\kappa x}$ with isotropic transport-corrected scattering ($\Sigma_g$ = `sigma_tr`, $S$ = `nu_scatter_matrix_tc`), i.e. the root $\kappa$ of $s(\kappa)=0$, $s$ = dominant eigenvalue of $S^T - \mathrm{diag}(\kappa/\operatorname{artanh}(\kappa/\Sigma_g))$, using only the groups at or below the source group. This is the limit of steps 2–4 of Check 1 (fit beyond ~100 cm); fluence and dose lengths are equal in this mode, so no ICRP 116 coefficients are needed. A run of the real solver on the same case (steps 2–4 as written) remains useful to check the solver itself and the build-up region.
 
 ### Check 1 — High-energy attenuation length in concrete (main check)
 
@@ -510,7 +512,7 @@ Secondary neutrons are now included from the library, so λ_v1 should be much cl
 
 ### Check 2 — Low-energy sanity check
 
-Source ~2 MeV (fission-like) in polyethylene or water (0–50 cm). Compare fluence vs depth against an OpenMC run of the same geometry (or published removal-cross-section values). Expect agreement within ~10–30%; larger differences point to a bug rather than physics simplification.
+Source ~2 MeV (fission-like) in polyethylene or water (0–50 cm). Compare fluence vs depth against an OpenMC run of the same geometry (or published removal-cross-section values). Implemented: asymptotic λ for a 2 MeV source vs the fission-spectrum removal cross section (water 0.103 cm⁻¹ built in, others via `--low-ref`) — indicative only; the OpenMC comparison is not automated. Expect agreement within ~10–30%; larger differences point to a bug rather than physics simplification.
 
 ### Check 3 — Proper benchmark (when time allows)
 
@@ -521,4 +523,4 @@ Same spherical multi-shell geometry and source in **OpenMC** (≤ library range)
 This gives the error map that sets priorities for the §13 roadmap.
 
 ### Reporting
-The script writes a short table/CSV: case, λ or fluence ratio (v1/reference), and error factor at each depth. Keep results under version control alongside the xs files' input hash.
+The script writes a short table/CSV: case, λ or fluence ratio (v1/reference), and error factor at each depth (`--md`, `--csv`; the Markdown lists the files' `input_sha256`). Keep results under version control alongside the xs files' input hash.
