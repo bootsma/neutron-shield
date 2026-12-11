@@ -250,7 +250,8 @@ def compare(a: GroupResult, mc: MCResult, rtol: float = 0.03, nsigma: float = 3.
     for label, va, key, scale_key in pairs:
         vb, rb = mc.xs[key], mc.rel_err[key]
         scale = np.abs(mc.xs[scale_key]) if scale_key else np.abs(vb)
-        err = rb * np.abs(vb)
+        with np.errstate(invalid="ignore"):  # empty MC groups: rel_err nan/inf, excluded below
+            err = rb * np.abs(vb)
         if scale_key:
             compared = mc.rel_err[scale_key] < max_rel_err
             err = np.where(np.isfinite(err), err, 0.0)
