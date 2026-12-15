@@ -220,3 +220,14 @@ G×G, Σ_tr > 0; spectrum entirely inside [E_min, E_max] of the groups; thicknes
   interface's) largest group value. Above 1e-6 relative, warn and recommend a finer mesh for that
   layer (`max_cell_optical_thickness` or `cells`); below it, a one-line note that it is
   round-off-level noise. Output files keep the computed values (no clipping).
+- 2026-12-15 — Step 2 committed (2f8a101). Step 3 done (not committed): `multigroup.py`
+  (`solve_problem`), `solver.solve_coupled` (one GMRES routine for one group or a coupled block;
+  `solve_within_group` is its one-group case), face scalar flux from the sweep, optional
+  `sigma_a` for the balance split, CLI runs the solve and prints balance + interface crossings,
+  `tests/neutron_sim/test_sim_multigroup.py`.
+  - Upscatter block = groups 0..t, t = highest group receiving upscatter after removing
+    round-off entries (< 1e-12 of the row): xs_1gev groups 0–49 (< 13 eV), xs_out 0–50.
+  - Example (water 30 cm + concrete 1 m, S16, τ_max 1): xs_1gev 112 groups, 2084 cells, 7–10 s,
+    balance 2.1e-7; xs_out 100 groups 38 s, balance 5.5e-7. No negative total flux.
+    N+ = 0.306 after the water, 3.8e-4 leaves the concrete; N− = 0.17 at the water/concrete
+    interface (backscatter from the concrete, relevant to the restart approximation).

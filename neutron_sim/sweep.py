@@ -67,7 +67,8 @@ def _cell(Vq, sigV, m, Ain, Aout, psi_in, dAw, ap, am, t, psia_in, fixup):
 def sweep(edges, sig, q, mu, w, alpha, tau, fixup):
     """Scalar flux per cell and partial currents per face for emission density q (n/cm^3).
 
-    Returns (phi[n_cells], j_out[n_faces], j_in[n_faces], n_negative): n_negative counts cells and
+    Returns (phi[n_cells], j_out[n_faces], j_in[n_faces], phi_face[n_faces], n_negative):
+    phi_face is the scalar flux sum_n w_n psi_n at each face; n_negative counts cells and
     directions whose diamond solution had a negative outgoing value (fixed if `fixup`); j_out/j_in are the outward and
     inward partial currents sum_{mu>0 / mu<0} w |mu| psi at each face (multiply by 4 pi r^2 for a rate).
     """
@@ -78,6 +79,7 @@ def sweep(edges, sig, q, mu, w, alpha, tau, fixup):
     phi = np.zeros(nc)
     jp = np.zeros(nc + 1)
     jm = np.zeros(nc + 1)
+    phif = np.zeros(nc + 1)
     psia = np.empty(nc)
     psi_inner = np.empty(half)
     nfix = 0
@@ -112,12 +114,14 @@ def sweep(edges, sig, q, mu, w, alpha, tau, fixup):
                 nfix += fixed
                 phi[i] += wn * psic
                 jm[i] += wn * m * psi_out
+                phif[i] += wn * psi_out
                 psia[i] = psia_out
                 psi_in = psi_out
             psi_inner[n] = psi_in
         else:  # outward, mirrored inflow at the inner radius
             psi_in = psi_inner[N - 1 - n]
             jp[0] += wn * m * psi_in
+            phif[0] += wn * psi_in
             for i in range(nc):
                 V = 4.0 * np.pi / 3.0 * (edges[i + 1] ** 3 - edges[i] ** 3)
                 dAw = (A[i + 1] - A[i]) / wn
@@ -126,9 +130,10 @@ def sweep(edges, sig, q, mu, w, alpha, tau, fixup):
                 nfix += fixed
                 phi[i] += wn * psic
                 jp[i + 1] += wn * m * psi_out
+                phif[i + 1] += wn * psi_out
                 psia[i] = psia_out
                 psi_in = psi_out
-    return phi, jp, jm, nfix
+    return phi, jp, jm, phif, nfix
 
 
 @njit(cache=True)

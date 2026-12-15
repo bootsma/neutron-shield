@@ -15,6 +15,7 @@ negative-flux fixup by default: see `solve_within_group`).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -89,34 +90,74 @@ def asymptotic_kappa(c) -> np.ndarray:
     return out
 
 
-def _rescale(phi: np.ndarray, b: np.ndarray, bad: np.ndarray, mesh: Mesh, sig: np.ndarray,
-             sig_s: np.ndarray) -> np.ndarray:
-    """Scale for the next GMRES pass: max(|phi|, |b|) in cells that passed the residual test; in
-    failed cells r^2 * scale is carried outward from the previous cell at the asymptotic
-    within-group decay exp(-kappa(c) Sigma dr) (the slowest decay the scattering can sustain),
-    c = sig_s / sig, but never below |b|."""
+def sweep_groups(mesh: Mesh, quad: Quadrature, sig: np.ndarray, q: np.ndarray, fixup: bool = False):
+    """One sweep per group. sig, q: (n_groups, n_cells). Returns phi (n_g, n_c), j_out, j_in,
+    phi_face (n_g, n_faces) and the negative-outgoing-value count per group."""
+    n_g = sig.shape[0]
+    phi = np.empty_like(q)
+    jp = np.empty((n_g, mesh.n_cells + 1))
+    jm = np.empty_like(jp)
+    pf = np.empty_like(jp)
+    nneg = np.zeros(n_g, dtype=np.int64)
+    for g in range(n_g):
+        phi[g], jp[g], jm[g], pf[g], nneg[g] = _sweep(mesh, sig[g], np.ascontiguousarray(q[g]), quad, fixup)
+    return phi, jp, jm, pf, nneg
+
+
+def _rescale(phi: np.ndarray, b: np.ndarray, bad: np.ndarray, mesh: Mesh, kappa_sigma: np.ndarray) -> np.ndarray:
+    """Scale for the next GMRES pass, per group row: max(|phi|, |b|) in cells that passed the
+    residual test; in failed cells r^2 * scale is carried outward from the previous cell at the
+    asymptotic decay exp(-kappa Sigma dr) (the slowest decay the scattering can sustain), but
+    never below |b|."""
     r2 = mesh.centers**2
     a = np.maximum(np.abs(phi), np.abs(b)) * r2
-    decay = np.exp(-np.minimum(asymptotic_kappa(sig_s / sig) * sig * mesh.widths, 700.0))
-    out = np.maximum(_carry_forward(a, bad, decay) / r2, np.abs(b))
+    decay = np.exp(-np.minimum(kappa_sigma * mesh.widths, 700.0))
+    out = np.empty_like(a)
+    for g in range(a.shape[0]):
+        out[g] = _carry_forward(a[g], bad[g], decay[g])
+    out = np.maximum(out / r2, np.abs(b))
     # Floor: values this small are meaningless and their reciprocals would overflow
     return np.maximum(out, SCALE_FLOOR)
 
 
-def cell_residual(mesh: Mesh, quad: Quadrature, sig, sig_s, q_ext, phi) -> np.ndarray:
-    """Per-cell relative residual |phi - L^-1 sig_s phi - L^-1 q_ext| / (|phi| + |L^-1 sig_s phi| + |L^-1 q_ext|)
-    (sweeps are accurate cell by cell; the sum of magnitudes stays meaningful where phi changes sign).
-    Cells whose magnitudes are all below 1e20 * SCALE_FLOOR count as converged."""
-    k = _sweep(mesh, sig, sig_s * phi, quad, False)[0]
-    b = _sweep(mesh, sig, q_ext, quad, False)[0]
+def _cell_residual(phi, k, b) -> np.ndarray:
+    """|phi - k - b| / (|phi| + |k| + |b|) per cell, with k = L^-1 (scattering of phi), b = L^-1 q_ext.
+    Sweeps are accurate cell by cell; the sum of magnitudes stays meaningful where phi changes
+    sign. Cells whose magnitudes are all below 1e20 * SCALE_FLOOR count as converged."""
     d = np.abs(phi) + np.abs(k) + np.abs(b)
-    r = np.abs(phi - k - b)
-    return np.where(d > 1e20 * SCALE_FLOOR, r / np.maximum(d, 1e-300), 0.0)
+    return np.where(d > 1e20 * SCALE_FLOOR, np.abs(phi - k - b) / np.maximum(d, 1e-300), 0.0)
 
 
-def solve_within_group(mesh: Mesh, quad: Quadrature, sig: np.ndarray, sig_s: np.ndarray, q_ext: np.ndarray,
-                       tol: float = 1e-8, fixup: bool = False) -> GroupSolution:
-    """Solve L phi = sig_s phi + q_ext for one group (all arrays per cell; sig_s may be negative).
+@dataclass(frozen=True)
+class CoupledSolution:
+    phi: np.ndarray  # (n_g, n_cells) collided scalar flux
+    j_out: np.ndarray  # (n_g, n_faces) outward partial current (collided)
+    j_in: np.ndarray  # (n_g, n_faces) inward partial current (collided)
+    phi_face: np.ndarray  # (n_g, n_faces) collided scalar flux at the faces
+    iterations: int  # GMRES inner iterations over all passes (each = one sweep per group)
+    passes: int  # GMRES passes (1 = unscaled pass sufficed; 0 = no scattering, one sweep)
+    negative_psi: np.ndarray  # (n_g,) cell-directions with a negative outgoing diamond value
+    negative_phi_cells: np.ndarray  # (n_g,) cells with collided phi < 0 (expected with negative TC diagonals)
+    fixup: bool  # True: the final sweep applied the set-to-zero fixup
+    fixup_change: float  # volume-integrated |phi_final - phi_gmres| / volume-integrated |phi|
+    residual: float  # final GMRES relative residual (last pass, scaled unknowns)
+    max_cell_residual: float  # largest per-cell relative residual of the GMRES solution
+
+
+def solve_coupled(mesh: Mesh, quad: Quadrature, sig: np.ndarray, scatter: Callable[[np.ndarray], np.ndarray],
+                  kappa_sigma: np.ndarray, q_ext: np.ndarray, tol: float = 1e-8, fixup: bool = False,
+                  label: str = "") -> CoupledSolution:
+    """Solve L_g phi_g = [scatter(phi)]_g + q_ext_g for a set of coupled groups (or one group).
+
+    sig, q_ext: (n_g, n_cells); scatter maps phi (n_g, n_cells) to the scattering emission density
+    into each group; kappa_sigma (n_g, n_cells) is the slowest plausible decay rate (1/cm), used only
+    to build the GMRES scale in cells that have not converged.
+
+    GMRES works on (I - L^-1 S) phi = L^-1 q_ext (operator = one sweep per group). The flux spans
+    many decades (1/r^2 at the source, deep attenuation): an unscaled 2-norm residual is dominated
+    by the largest cells and leaves the rest under-converged (1 % particle loss in a c = 0.9
+    sphere). So pass 1 is unscaled, then passes with the unknowns scaled cell by cell (`_rescale`)
+    until GMRES converges AND every cell's own relative residual is below max(CELL_RTOL, 100 tol).
 
     The reported flux and currents come from one final sweep with the converged scattering source.
     Default: the linear diamond-difference solution, which conserves particles exactly; negative
@@ -125,55 +166,72 @@ def solve_within_group(mesh: Mesh, quad: Quadrature, sig: np.ndarray, sig_s: np.
     1.5 % for c = 0.3 at tau_max = 1, S16, in the one-group point-source tests).
     """
     sig = np.ascontiguousarray(sig, dtype=float)
-    sig_s = np.ascontiguousarray(sig_s, dtype=float)
     q_ext = np.ascontiguousarray(q_ext, dtype=float)
-    nc = mesh.n_cells
-    b = _sweep(mesh, sig, q_ext, quad, False)[0]
+    shape = q_ext.shape
+    n = q_ext.size
+    b = sweep_groups(mesh, quad, sig, q_ext)[0]
     count = [0]
     passes = 0
     cell_tol = max(CELL_RTOL, 100.0 * tol)
-    if not np.any(sig_s) or not np.any(b):
-        phi, residual = b, 0.0
-    else:
-        # The flux spans many decades (1/r^2 at the source, deep attenuation). An unscaled 2-norm
-        # residual is dominated by the largest cells and leaves the rest under-converged (1 %
-        # particle loss in a c = 0.9 sphere). So: pass 1 unscaled; then passes with the unknowns
-        # scaled cell by cell (`_rescale`), until GMRES converges AND every cell's own relative
-        # residual (`cell_residual`) is below cell_tol.
+    residual, max_cell = 0.0, 0.0
+    phi = b
+    if np.any(b) and np.any(scatter(np.ones(shape))):
+
+        def K(x):
+            return sweep_groups(mesh, quad, sig, scatter(x))[0]
+
         def cb(_):
             count[0] += 1
 
         def solve(scale, x0):
             def matvec(y):
-                return y - _sweep(mesh, sig, sig_s * (scale * y), quad, False)[0] / scale
+                y = y.reshape(shape)
+                return (y - K(scale * y) / scale).ravel()
 
-            rhs = b / scale
-            op = LinearOperator((nc, nc), matvec=matvec, dtype=float)
+            rhs = (b / scale).ravel()
+            op = LinearOperator((n, n), matvec=matvec, dtype=float)
             y, info = gmres(op, rhs, x0=x0, rtol=tol, atol=0.0, restart=GMRES_RESTART, maxiter=GMRES_MAXITER,
                             callback=cb, callback_type="pr_norm")
             res = float(np.linalg.norm(matvec(y) - rhs) / np.linalg.norm(rhs))
-            return scale * y, info, res
+            return scale * y.reshape(shape), info, res
 
-        scale = np.ones(nc)
+        scale = np.ones(shape)
         phi = None
         for passes in range(1, MAX_PASSES + 1):
-            phi, info, residual = solve(scale, None if phi is None else phi / scale)
-            bad = cell_residual(mesh, quad, sig, sig_s, q_ext, phi) > cell_tol
+            phi, info, residual = solve(scale, None if phi is None else (phi / scale).ravel())
+            cres = _cell_residual(phi, K(phi), b)
+            max_cell = float(cres.max())
+            bad = cres > cell_tol
             if info == 0 and not bad.any():
                 break
-            scale = _rescale(phi, b, bad, mesh, sig, sig_s)
+            scale = _rescale(phi, b, bad, mesh, kappa_sigma)
         else:
-            worst = cell_residual(mesh, quad, sig, sig_s, q_ext, phi)
             raise ConvergenceError(
-                f"within-group solve did not converge in {MAX_PASSES} GMRES passes: GMRES info={info}, "
-                f"relative residual {residual:.3g}; {int((worst > cell_tol).sum())} of {nc} cells have a "
-                f"relative residual above {cell_tol:g} (max {worst.max():.3g})")
-    final, j_out, j_in, nneg = _sweep(mesh, sig, sig_s * phi + q_ext, quad, fixup)
+                f"{label or 'solve'} did not converge in {MAX_PASSES} GMRES passes: GMRES info={info}, "
+                f"relative residual {residual:.3g}; {int(bad.sum())} of {n} group-cells have a relative "
+                f"residual above {cell_tol:g} (max {max_cell:.3g})")
+    final, j_out, j_in, phi_face, nneg = sweep_groups(mesh, quad, sig, scatter(phi) + q_ext, fixup)
     vol = mesh.volumes
     total = max(float(np.sum(np.abs(final) * vol)), 1e-300)
-    return GroupSolution(phi=final, j_out=j_out, j_in=j_in, iterations=count[0], passes=passes, negative_psi=int(nneg),
-                         negative_phi_cells=int(np.sum(final < 0)), fixup=fixup,
-                         fixup_change=float(np.sum(np.abs(final - phi) * vol) / total), residual=residual)
+    return CoupledSolution(
+        phi=final, j_out=j_out, j_in=j_in, phi_face=phi_face, iterations=count[0], passes=passes, negative_psi=nneg,
+        negative_phi_cells=np.sum(final < 0, axis=1), fixup=fixup,
+        fixup_change=float(np.sum(np.abs(final - phi) * vol) / total), residual=residual, max_cell_residual=max_cell)
+
+
+def solve_within_group(mesh: Mesh, quad: Quadrature, sig: np.ndarray, sig_s: np.ndarray, q_ext: np.ndarray,
+                       tol: float = 1e-8, fixup: bool = False) -> GroupSolution:
+    """Solve L phi = sig_s phi + q_ext for one group (all arrays per cell; sig_s may be negative).
+    See `solve_coupled` for the method, convergence test and fixup."""
+    sig = np.asarray(sig, dtype=float)
+    sig_s = np.asarray(sig_s, dtype=float)
+    ks = asymptotic_kappa(sig_s / sig) * sig
+    c = solve_coupled(mesh, quad, sig[None], lambda x: sig_s[None] * x, ks[None],
+                      np.asarray(q_ext, dtype=float)[None], tol, fixup)
+    return GroupSolution(
+        phi=c.phi[0], j_out=c.j_out[0], j_in=c.j_in[0], iterations=c.iterations, passes=c.passes,
+        negative_psi=int(c.negative_psi[0]), negative_phi_cells=int(c.negative_phi_cells[0]), fixup=fixup,
+        fixup_change=c.fixup_change, residual=c.residual)
 
 
 @dataclass(frozen=True)

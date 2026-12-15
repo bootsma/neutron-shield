@@ -28,6 +28,7 @@ class MaterialXS:
     sigma_tr: np.ndarray  # G, 1/cm
     nu_scatter: np.ndarray  # G x G [from, to], 1/cm
     nu_scatter_tc: np.ndarray  # G x G, transport-corrected diagonal (may be negative)
+    sigma_a: np.ndarray | None = None  # G, reactions without an outgoing neutron (optional; balance split)
     attrs: dict = field(default_factory=dict)  # provenance-related attributes, as strings/floats
 
     @property
@@ -89,6 +90,7 @@ def load_material(name: str, data_dir: Path, transport_correction: bool = True) 
                 hint = " (cross sections only? rerun xsgen with matrices)" if "nu_scatter_matrix_tc" in missing else ""
                 return None, [f"{where}: missing dataset(s) {', '.join(missing)}{hint}"]
             data = {d: np.asarray(f[d][()], dtype=float) for d in REQUIRED_DATASETS}
+            sigma_a = np.asarray(f["sigma_a"][()], dtype=float) if "sigma_a" in f else None
             order = _attr(f.attrs.get("group_order"))
             attrs = {k: _attr(f.attrs[k]) for k in _ATTRS if k in f.attrs}
     except OSError as e:
@@ -124,6 +126,7 @@ def load_material(name: str, data_dir: Path, transport_correction: bool = True) 
         name=name, path=path, sha256=sha256_file(path), group_edges=edges,
         sigma_t=data["sigma_t"], sigma_tr=data["sigma_tr"],
         nu_scatter=data["nu_scatter_matrix"], nu_scatter_tc=data["nu_scatter_matrix_tc"], attrs=attrs,
+        sigma_a=sigma_a if sigma_a is not None and sigma_a.shape == (G,) else None,
     ), []
 
 

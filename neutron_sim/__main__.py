@@ -32,6 +32,30 @@ def _summary(p: Problem) -> str:
     return "\n".join(lines)
 
 
+def _result_summary(p: Problem, r) -> str:
+    b, st = r.balance, r.stats
+    f = r.mesh.layer_faces
+    n_plus = r.crossing_out[:, f].sum(axis=0)
+    n_minus = r.crossing_in[:, f].sum(axis=0)
+    block = f"groups 0-{r.upscatter_top}" if r.upscatter_top >= 0 else "none"
+    lines = [
+        f"solved in {st.seconds:.1f} s: {r.mesh.n_cells} cells, S{r.settings['angular_order']}, upscatter block {block}, "
+        f"{int(st.iterations.max())} GMRES iterations max per solve",
+        f"balance: source {b.source:.6g} = net removal {b.net_removal:.6g} + leakage {b.leakage:.6g} "
+        f"(relative error {b.relative_error:.1e})",
+    ]
+    if b.absorption is not None:
+        lines.append(f"         absorption {b.absorption:.6g}, net (n,xn) production {b.production:.6g}")
+    lines.append(f"{'interface':<28}{'r (cm)':>10}{'N+ (out)':>14}{'N- (in)':>14}")
+    names = ["source" if p.simulation.source.radius_cm == 0 else "cavity"] + [la.name for la in p.simulation.geometry]
+    for k, name in enumerate(names):
+        lines.append(f"{name:<28}{r.mesh.edges[f[k]]:>10.4g}{n_plus[k]:>14.4e}{n_minus[k]:>14.4e}")
+    neg = int(r.negative_total_cells.sum())
+    if neg:
+        lines.append(f"note: {neg} group-cells with negative total flux (see features/neutron-sim.md, step 4 report check)")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="neutron-sim", description=__doc__)
     ap.add_argument("simulation", type=Path, help="simulation YAML")
@@ -49,8 +73,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         print("inputs OK")
         return 0
-    print("neutron-sim: inputs OK; the transport solver is not implemented yet", file=sys.stderr)
-    return 2
+    from .multigroup import solve_problem
+    from .solver import ConvergenceError
+
+    try:
+        result = solve_problem(problem, progress=lambda m: print(f"  {m}", flush=True))
+    except ConvergenceError as e:
+        print(f"neutron-sim: {e}", file=sys.stderr)
+        return 3
+    print(_result_summary(problem, result))
+    print("(output files: not written yet, implementation step 4)")
+    return 0
 
 
 if __name__ == "__main__":
