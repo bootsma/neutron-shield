@@ -7,10 +7,10 @@ name = "xsgen"
 version = "0.1.0"
 description = "Multigroup neutron cross-section generator for 1D spherical shielding calculations"
 requires-python = ">=3.11"
-dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc"]
+dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc", "pint", "scipy"]
 
 [tool.setuptools.packages.find]
-include = ["xsgen*"]
+include = ["xsgen*", "neutron_sim*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -19,3 +19,7 @@ addopts = "-m 'not openmc'"
 markers = [
     "openmc: OpenMC Monte Carlo reference comparisons (minutes; run with: pytest -m openmc)",
 ]
+
+[project.scripts]
+xsgen = "xsgen.__main__:main"
+neutron-sim = "neutron_sim.__main__:main"

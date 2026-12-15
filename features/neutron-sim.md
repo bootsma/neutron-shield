@@ -1,0 +1,186 @@
+# neutron-sim — overview and implementation plan (APPROVED by the user, 2026-12-14)
+
+## Hand-over for a new session or agent (read first)
+
+- Repo: `/home/ronin/neutron-project/neutron-shield`, branch `phase1-materials`; conda env
+  `~/miniforge3/envs/xsgen` (pydantic 2.14, scipy 1.18 present; **pint and numba not installed**).
+- Data: `xs_out/` (default) and `xs_1gev/` (`water`, `polyethylene`, `concrete_ordinary`, 113 edges).
+  Format: `xsgen/README.md` §8 and §11; quick check: §14 and `tools/quick_check.py`.
+- Step 0: copy this file to `features/neutron-sim.md` and add a todo entry in `features/todo.md`.
+- Follow "Implementation order" below. Keep tool output small; run only `tests/neutron_sim`
+  (not the whole suite; OpenMC tests are marked `openmc`).
+- Commit locally only, with
+  `git -c user.name="Gregory Bootsma" -c user.email="gregory.bootsma@uhn.ca" commit ...`,
+  message ending `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never push.
+- The recommendations under "Decisions to confirm" were accepted as written.
+
+## Context
+
+xsgen (steps 1–10 done) writes per-material HDF5 multigroup data (`xs_out/<name>.h5`:
+ascending groups, `group_edges` eV, `sigma_t`, `sigma_tr`, `nu_scatter_matrix(_tc)` [from, to]
+in 1/cm, P0 + transport correction, negative corrected diagonals allowed, multiplicity > 1
+above 20 MeV). Design §9 item 4 / todo "Solver interface" is still open. `neutron-sim` is the
+consumer: a 1D spherical multigroup transport code for layered shields. It must load a small
+YAML, validate everything up front, and write (1) what leaves each layer in the same format as
+the source (so a run can restart after any layer) and (2) per-layer group-averaged flux for later
+activation work. Same repo/project (`xsgen` in pyproject), new package `neutron_sim`.
+
+## Overview of the method (recommended)
+
+- **Geometry:** isotropic point source at the centre; optional void cavity of radius
+  `source.radius` (default 0); then the ordered layers outward; vacuum outside.
+- **Transport:** discrete ordinates S_N in 1D sphere, Gauss–Legendre S16 default (`angular_order`),
+  diamond difference in space and weighted-diamond angular redistribution (Morel–Montry
+  starting-direction / α coefficients), negative-flux set-to-zero fixup (counted, reported).
+- **Point source:** analytic first-collision split. Uncollided flux
+  φᵤ,g(r) = S_g e^{−τ_g(r)}/(4πr²) (τ with Σ_tr, consistent with the TC model), cell-averaged
+  first-collision source integrated exactly (∫ e^{−τ}dr per cell). S_N solves only the collided
+  flux → no point singularity. Cavity: exact condition ψ(r₀, μ) = ψ(r₀, −μ) (a void chord returns
+  with the mirrored direction); r₀ = 0 is the usual sphere centre.
+- **Data:** `sigma_tr` + `nu_scatter_matrix_tc` (default, matches xsgen validation and the quick
+  check); `transport_correction: false` switches to `sigma_t` + `nu_scatter_matrix` (bracket).
+  Negative TC diagonals kept as is (they only lower the in-group source); multiplicity > 1
+  handled naturally (fixed-source, no eigenvalue). Error at load if any Σ_tr ≤ 0.
+- **Iteration:** groups high→low energy. Each downscatter-only group: within-group solve with
+  GMRES (scipy `LinearOperator`, operator = one sweep) — robust for c → 1 in thermal water,
+  where plain source iteration would need thousands of sweeps. Upscatter block (determined from
+  the matrix itself: lowest group with any nonzero upper-triangle entry, not the
+  `thermal_cutoff_eV` attribute) solved as one coupled GMRES system. Tolerance 1e-8 relative
+  residual; report iterations per group.
+- **Sweep kernel:** numba `@njit` (new dependency, conda-forge). Fallback if refused: pure
+  numpy vectorised over groups (≈10× slower, still minutes).
+- **Mesh:** per layer, cells = max(10, ⌈thickness · max_g Σ_tr,g / τ_max⌉), τ_max = 1 default
+  (`max_cell_optical_thickness`), optional per-layer `cells` override. (Thermal water Σ_tr ≈ 35/cm
+  → ~3500 cells per metre; cheap in 1D.)
+
+## Decisions to confirm (recommendation first)
+
+1. **Source geometry:** isotropic point source at the centre, optional void radius. (Alternatives
+   — central volume source, incident beam on the inner surface — later if needed; a beam is just
+   the restart case below.)
+2. **"Fluence at an interface" and restart:** the written source spectrum is the **outward
+   crossing** per group through the sphere at r_k, N⁺_g = 4πr_k²·J⁺_g (collided + uncollided),
+   in the source's own units (per source neutron if the source sums to 1; n/s if given in n/s).
+   Restart = point source with `radius: r_k` and the remaining layers, i.e. those neutrons are
+   treated as moving radially outward at r_k. Approximation, stated in the report: ignores the
+   angular spread (radial = most penetrating → conservative) and backscatter from outer layers
+   into inner ones. The scalar fluence φ_g(r_k) [cm⁻² per source unit] is written alongside, not
+   used for restart.
+3. **Units:** pydantic-pint exists and is active (v0.7.0, Oct 2026; 7 releases, 4 in 2026) but is
+   0.x and its natural form is one field `"30 cm"`. Your schema keeps `thickness` and `units` in
+   separate fields, so I recommend **plain `pint`** (one shared `UnitRegistry`) with a pydantic
+   `model_validator` (~30 lines): converts to cm / eV, errors on unknown or wrong-dimension
+   units. Switch to pydantic-pint (pinned `<0.8`) if you prefer `"30 cm"` strings.
+4. **Source spectrum input and rebinning:** exactly one of `energy_edges` (N+1, bins) or
+   `energies` (N, discrete lines); `spectrum` (N) = intensity **per bin/line** (not per eV).
+   Bins → groups by overlap fraction **in lethargy** (flat per unit lethargy inside a source bin;
+   option `within_bin: energy`); lines → the group containing E. Any intensity outside the group
+   range → error (no silent clipping). Restart files use the group edges, so they map exactly.
+5. **Outputs** (`-o`, default `./sim_out/<yaml stem>/`):
+   - `source_after_<k>_<layer>.yaml` — Source block (group edges in eV, N⁺_g, `radius` r_k) for each layer;
+   - `results.h5` — group edges, layer radii, mesh, per-cell φ_g, layer-average φ_g [L×G],
+     interface φ_g, N⁺_g, N⁻_g; attrs: input YAML, sha256 of each material file, settings, iterations;
+   - `layer_flux.csv`, `interfaces.csv` (long format: layer, group, E_low, E_high, value);
+   - `REPORT.md` — inputs, material files + their xsgen provenance, mesh, S_N, convergence per
+     group, fixup counts, negative-TC-diagonal groups, **particle balance** (source + net
+     (n,xn) production = absorption + leakage, relative error), per-layer table (transmission,
+     total φ at interface, total average φ), restart approximation note.
+   - Flux units: cm⁻² per source unit (fluence for a count source, flux density for n/s).
+6. **Default S_N / τ_max / tolerance:** S16, 1.0, 1e-8 — checked by the convergence study below.
+
+## simulation.yaml (pydantic: PascalCase models, snake_case fields, `extra="forbid"`)
+
+```yaml
+source:                     # or: source: source_after_1_concrete.yaml (restart file)
+  energy_units: MeV
+  energy_edges: [1, 2, 5, 14.1]      # or energies: [...]
+  spectrum: [0.2, 0.3, 0.5]
+  radius: 0                          # optional, with radius_units (default cm)
+  radius_units: cm
+geometry:
+  - {name: water, thickness: 30, units: cm}
+  - {name: concrete_ordinary, thickness: 1, units: m}
+settings:                   # all optional
+  angular_order: 16
+  transport_correction: true
+  max_cell_optical_thickness: 1.0
+  tolerance: 1.0e-8
+```
+Models: `Simulation`, `Source`, `Layer`, `Settings`.
+
+## Load-time validation (before any computation, all errors collected and listed together)
+
+YAML schema/types; units convertible (length, energy); edges strictly increasing, lengths
+match, spectrum ≥ 0 and sum > 0; each `<datadir>/<name>.h5` exists with required datasets and
+`group_order == "ascending"`; identical `group_edges` across materials (rtol 1e-10); matrices
+G×G, Σ_tr > 0; spectrum entirely inside [E_min, E_max] of the groups; thicknesses > 0.
+
+## Files
+
+- `neutron_sim/` — `__init__.py`, `__main__.py` (argparse CLI: `simulation.yaml`, `-d/--data-dir`
+  default `xs_out`, `-o/--output`), `models.py`, `units.py`, `xsdata.py` (load + cross-checks),
+  `rebin.py`, `quadrature.py` (GL + angular-difference coefficients), `mesh.py`, `sweep.py`
+  (numba), `solver.py` (first collision, GMRES), `outputs.py` (YAML/HDF5/CSV/REPORT), `README.md`.
+- `pyproject.toml`: packages `["xsgen*", "neutron_sim*"]`; deps `+ pint, scipy, numba`;
+  `[project.scripts] neutron-sim = "neutron_sim.__main__:main"`.
+- `examples/simulation.yaml`; `tests/neutron_sim/`.
+- `features/neutron-sim.md` (this plan, per the todo convention) + todo entry; close the
+  "Solver interface" open question in `features/todo.md` / design §9 once verified.
+- Reuse: `tools/quick_check.py` `load_xs`, `asymptotic_kappa` for the comparison test.
+
+## Implementation order
+
+1. Models, units, rebinning, xs loading + validation, CLI skeleton (errors only) + tests.
+2. Quadrature, mesh, numba sweep, first-collision source, within-group GMRES (1 group).
+3. Multigroup + upscatter block; balance tally.
+4. Outputs (restart YAML, HDF5, CSV, REPORT.md); `source: <file>` restart path.
+5. Verification tests (below), README, example, features/todo updates.
+6. Commit locally after your review (no push).
+
+## Verification
+
+- **Pure absorber** (synthetic 1-group HDF5, Σ_s = 0): φ(r) = S e^{−Σr}/(4πr²) at every
+  interface to 1e-10; collided flux exactly 0.
+- **One group, scattering, large sphere** (c = 0.5, 0.9, 0.99): absorption = S·(1 − leakage)
+  to 1e-6; deep decay κ of r²φ matches (c/κ)·artanh(κ) = 1 within 0.5 %.
+- **Cavity:** a void radius only shifts by 1/r² (absorber case) and the cavity condition
+  conserves particles.
+- **Mesh / S_N convergence:** water 30 cm + concrete 1 m: halving τ_max and S16→S32 change
+  interface totals < 1 %.
+- **Quick check:** thick concrete (3 m) and water/polyethylene spheres; local attenuation
+  length from d ln(r²φ)/dr deep inside vs `asymptotic_kappa` on the same files (within a few %;
+  marked slow).
+- **Exact one-group Green's function:** point source, infinite medium, isotropic scattering
+  with c = 0.3/0.9/0.99. Compute the exact r²φ(r) by numerically inverting its known Fourier
+  transform, φ̂(k) = L(k)/(1 − c·L(k)) with L(k) = arctan(k)/k. Check against the tables in
+  Ganapol, *Analytical Benchmarks for Nuclear Engineering Applications* (OECD/NEA 2008)
+  (look up the exact table before relying on it). Target: < 0.5 % out to 20 mfp.
+- **OpenMC multigroup mode on the same xsgen files:** code verification with real data.
+  Use `transport_correction: false` (Σ_t + `nu_scatter_matrix`, isotropic P0, which OpenMC MG
+  can represent). Spheres: water 30 cm; concrete 1 m; water + concrete. Central point
+  source: 14 MeV, and a Watt spectrum. Compare the outward leakage per group at each
+  interface and the layer-average flux. Pass: within max(2 %, 3σ) where MC σ < 2 %. Reuse the
+  OpenMC setup in `xsgen/verification.py`. Marked `openmc`.
+- **OpenMC continuous-energy, same spheres:** validates the whole chain (data + transport
+  correction + S_N) below 20 MeV. Reported, with no hard threshold. This automates the
+  quick check's missing "Check 3".
+- **Restart:** full 3-layer run vs restart after layer 1: report difference (expected: restart
+  ≥ full, a few %–tens of % depending on backscatter); test only the sign and that it runs.
+- **Validation errors:** missing file, mismatched group edges, bad/incompatible units, spectrum
+  outside groups, wrong lengths → clear messages, no computation.
+- **Later, experimental validation (not in this plan):** SINBAD (OECD/NEA) OKTAVIAN spheres.
+  These have a 14 MeV D-T source at the centre and measured leakage spectra, which map
+  directly onto output (1). It needs SINBAD access, the benchmark's source spectrum and an
+  iron material in xsgen.
+- Run: `neutron-sim examples/simulation.yaml -d xs_1gev` end-to-end; `pytest tests/neutron_sim`.
+
+## Progress
+
+- 2026-12-15 — Step 0 and step 1 done (not committed yet): `neutron_sim/{units,models,rebin,xsdata,load,__main__}.py`,
+  `examples/simulation.yaml`, `tests/neutron_sim/` (42 tests). `neutron-sim sim.yaml --check` validates only;
+  without `--check` it exits 2 ("solver not implemented yet") until step 2. The top-level loader went into
+  `load.py` (not listed under Files). `energy_units` and layer `units` are required (no default).
+  A restart file is `{source: {...}, metadata: {...}}`; its path is resolved relative to the simulation YAML.
+- Note for step 3: `xs_out` (20 MeV) matrices have round-off upscatter (~1e-17 of the row sum) up to
+  ~15 MeV, and `xs_1gev` has `thermal_cutoff_eV = 2e7`. `MaterialXS.upscatter_groups` therefore
+  uses a relative threshold (`UPSCATTER_RTOL = 1e-12`): real upscatter stops below ~13 eV in both sets.
