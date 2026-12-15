@@ -7,7 +7,7 @@ name = "xsgen"
 version = "0.1.0"
 description = "Multigroup neutron cross-section generator for 1D spherical shielding calculations"
 requires-python = ">=3.11"
-dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc", "pint", "scipy"]
+dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc", "pint", "scipy", "numba"]
 
 [tool.setuptools.packages.find]
 include = ["xsgen*", "neutron_sim*"]

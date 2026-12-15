@@ -184,3 +184,39 @@ G×G, Σ_tr > 0; spectrum entirely inside [E_min, E_max] of the groups; thicknes
 - Note for step 3: `xs_out` (20 MeV) matrices have round-off upscatter (~1e-17 of the row sum) up to
   ~15 MeV, and `xs_1gev` has `thermal_cutoff_eV = 2e7`. `MaterialXS.upscatter_groups` therefore
   uses a relative threshold (`UPSCATTER_RTOL = 1e-12`): real upscatter stops below ~13 eV in both sets.
+- 2026-12-15 — Step 1 committed (5e33650). Step 2 done (not committed): `quadrature.py`, `mesh.py`,
+  `sweep.py` (numba 0.68), `solver.py` (uncollided + first-collision source, within-group GMRES,
+  one-group point source), `tests/neutron_sim/test_sim_transport_1g.py`. Findings and changes to
+  the plan, for review:
+  - **Mesh grading at the source.** The first-collision source goes as 1/r², and uniform τ = 0.25
+    cells overestimate the collided flux at 0.5 mfp by ~20 % (exact Green's function). The first
+    layer is now graded (Δr ≤ 0.1 r, first cell 0.1 h) until cells reach the uniform width h.
+  - **GMRES in several passes with per-cell scaling.** The flux spans many decades, and an
+    unscaled 2-norm residual of 1e-8 left the bulk under-converged (1 % particle loss, c = 0.9
+    sphere). Pass 1 is unscaled. Later passes scale the unknowns cell by cell (failed cells are
+    extrapolated at the asymptotic within-group decay κ(c)Σ). A solve is accepted only when every
+    cell's own relative residual is < max(1e-6, 100·tol).
+  - **No negative-flux fixup by default.** GMRES needs a linear sweep, and a fixup applied in a
+    final sweep is inconsistent with the converged source: up to 1.5 % particle balance error
+    (c = 0.3, τ_max = 1, S16). The reported solution is the linear diamond-difference one, which
+    conserves particles exactly. Negative outgoing angular values are counted (`negative_psi`),
+    and so are negative total-flux cells. `fixup=True` is still available in
+    `solve_within_group`. With transport correction the *collided* flux is legitimately negative
+    in groups with negative TC diagonals; only the total flux should be ≥ 0.
+  - **Decay test.** Far from a point source φ ~ e^{−κr}/r, so ln(r φ) decays at κ (r²φ at κ − 1/r,
+    a few % slower at 10–25 mfp). Tests use ln(r φ); the step 5 quick-check comparison must do the same.
+  - **Exact Green's function** (Fourier inversion, Σ = 1): S64 with τ = 0.05 is within 0.5 % of
+    the exact result for c = 0.9 and 0.99, r = 0.5–10 mfp. S16 is within 1 % (c = 0.99) and 2.5 % (c = 0.9;
+    ray effect at 10 mfp). For c = 0.3 the ray effects of the concentrated first-collision source
+    reach −3 % (S16, 10 mfp).
+  - **For step 5:** with τ_max = 1 and S16, a pure-absorber-like group (water thermal with TC,
+    c ≈ 0.12, Σ_tr = 35/cm), driven by the point source alone, shows diamond-difference
+    oscillations, i.e. negative total flux at ≈ 1e-9 of the peak beyond ~10 mfp. In the
+    multigroup problem the downscatter source is spread out, so check this in the convergence
+    study (smaller τ_max, or a positive scheme, if needed).
+- 2026-12-15 — **Decision (user): no negative-flux fixup by default** (linear diamond-difference
+  solution, exact particle balance). **Step 4 must add a report check:** list every negative value
+  in the interface and layer-average outputs with its size relative to that layer's (or
+  interface's) largest group value. Above 1e-6 relative, warn and recommend a finer mesh for that
+  layer (`max_cell_optical_thickness` or `cells`); below it, a one-line note that it is
+  round-off-level noise. Output files keep the computed values (no clipping).

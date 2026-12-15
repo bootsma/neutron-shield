@@ -12,7 +12,7 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 - [ ] **neutron-sim: 1D spherical multigroup S_N shielding solver** —
   [neutron-sim.md](neutron-sim.md). Consumer of the xsgen files; point source,
   layered shields, restart source after each layer, per-layer flux.
-  Step 1 (input models, units, rebinning, xs loading/validation, CLI skeleton) in progress.
+  Step 1 done; step 2 (quadrature, mesh, sweep, first collision, 1-group GMRES) done.
 
 ## Remaining implementation steps (design §11)
 
