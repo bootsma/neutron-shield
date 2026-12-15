@@ -15,9 +15,10 @@ include = ["xsgen*", "neutron_sim*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-m 'not openmc'"
+addopts = "-m 'not openmc and not slow'"
 markers = [
     "openmc: OpenMC Monte Carlo reference comparisons (minutes; run with: pytest -m openmc)",
+    "slow: long deterministic checks on real data (about a minute; run with: pytest -m slow)",
 ]
 
 [project.scripts]

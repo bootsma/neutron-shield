@@ -249,3 +249,43 @@ G×G, Σ_tr > 0; spectrum entirely inside [E_min, E_max] of the groups; thicknes
     extreme synthetic TC the restart came out 14 % *lower*, so the sign test runs without TC.
     Open point for step 5: the restart source uses N+, which carries the TC partial-current
     artifact in groups with negative TC diagonals.
+- 2026-12-15 — Step 4 committed (b08830a). Step 5 done (not committed): `neutron_sim/README.md`,
+  `neutron_sim/verify_openmc.py`, `tools/sim_openmc_compare.py`,
+  `tests/neutron_sim/test_sim_verification.py` (fast + `-m slow`), `tests/neutron_sim/test_sim_vs_openmc.py`
+  (`-m openmc`, ~35 s). Also: material `air` added to `examples/materials.yaml` (PNNL-15870 dry air;
+  ENDF/B-VIII.0 has N14/N15/Ar; the processed JENDL/HE lacks N14 and Ar — raw `n014n.jhe`,
+  `ar0{36,38,40}n.jhe` exist, `scripts/process_jendl_he.py N14 Ar36 Ar38 Ar40`; air xs files not generated).
+  - Void cavity: pure absorber gives the same N+ and an inverse-square shift of the flux (1e-12);
+    a scattering shell sends a substantial return current through the cavity, balance < 1e-6.
+  - Mesh/S_N convergence on real data (S16/S32 × τ_max 1/0.5): totals < 0.13 %, groups < 0.26 %;
+    the defaults are adequate.
+  - Deep attenuation vs `tools/quick_check.py`: concrete 200 MeV −2.9 %; water 2 MeV approaches
+    κ = 0.1072/cm with depth (+13 % at 40–70 cm … +0.2 % at 200–230 cm). In these cases the slowest
+    group is uncollided-limited, so the fit uses ln(r²φ).
+  - Ganapol (NEA/DB/DOC(2008)1) has no point-source table (Benchmark 3.1 point source is a figure
+    only). Its Table 3.1.1 (plane beam, c = 0.9) checks the Fourier kernel L/(1 − cL) that the exact
+    point-source reference in `test_sim_transport_1g.py` inverts: agreement < 1e-5.
+  - **OpenMC multi-group**, same xsgen files (P0, no TC; MGXS order flipped; scatter_matrix =
+    ν-scatter, multiplicity = ν-scatter / scatter, convention checked on a 2-group infinite medium),
+    water 30 cm / concrete 1 m / both, 14.1 MeV and Watt, 4e6 histories: all pass; totals within
+    1.2 % (N+ after water −0.3 % to −0.8 %). Criterion: max(2 %, 3σ) on sums over groups and
+    max(2 %, 4σ) per group (~200 group checks per case; σ from 20 batches) where σ_MC < 2 %. Sums
+    are tallied in one energy bin: σ from summed group variances was 3× too small (one history
+    scores in many groups).
+  - **OpenMC continuous energy** (neutron-sim with TC, xs_out, 1e6 histories), report only:
+
+    | case | N+ after layer 1 | N− | flux layer 1 | flux layer 2 |
+    |---|---|---|---|---|
+    | water 30 cm, 14.1 MeV | −5.0 % | | −0.8 % | |
+    | concrete 1 m, 14.1 MeV | −2.4 % | | −1.3 % | |
+    | water + concrete, 14.1 MeV | −6.9 % | −9.2 % | −1.2 % | −6.7 % |
+    | water 30 cm, Watt | +46 % | | −2.2 % | |
+    | water + concrete, Watt | +39 % | +34 % | −1.8 % | +57 % |
+
+    Water/Watt without TC: N+ −67 %; S64 = S16. **The transport-corrected P0 data, not the
+    S_N solution, dominate the error of currents through hydrogenous layers**: the diagonal
+    correction treats all anisotropy as forward within-group scattering, which hydrogen (strong
+    angle–energy correlation) does not follow. This also answers the step 4 open point: the
+    restart source (N+) carries this error and the TC partial-current artifact, so restarts
+    after hydrogenous layers are approximate. Fix: P_N (P3) scattering matrices in xsgen and an
+    anisotropic-scattering source in the sweep (follow-up).

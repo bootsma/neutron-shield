@@ -267,7 +267,7 @@ def test_parse_formula(formula, expected):
 
 def test_examples_load():
     materials = load_materials(EXAMPLES)
-    assert set(materials) == {"water", "polyethylene", "borated_poly_enriched", "b4c", "concrete_ordinary"}
+    assert set(materials) == {"water", "polyethylene", "borated_poly_enriched", "b4c", "concrete_ordinary", "air"}
     for m in materials.values():
         assert sum(m.weight_fractions().values()) == pytest.approx(1.0)
         assert all(n > 0 for n in m.atom_densities().values())

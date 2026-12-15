@@ -12,7 +12,10 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 - [ ] **neutron-sim: 1D spherical multigroup S_N shielding solver** —
   [neutron-sim.md](neutron-sim.md). Consumer of the xsgen files; point source,
   layered shields, restart source after each layer, per-layer flux.
-  Steps 1–4 done (input, transport, multigroup + balance, outputs + restart); step 5 (verification, README) next.
+  Steps 1–5 done (input, transport, multigroup + balance, outputs + restart, verification + README).
+- [ ] **P_N scattering matrices (xsgen) + anisotropic scattering in neutron-sim** — the OpenMC
+  continuous-energy comparison (neutron-sim.md, step 5) shows diagonal transport correction is off
+  by −5 % to +46 % in N+ through 30 cm water; P0 without TC by −47 % to −67 %.
 
 ## Remaining implementation steps (design §11)
 
@@ -35,4 +38,4 @@ background: [../xs_material_database_design.md](../xs_material_database_design.m
 
 - [x] Eu/Co impurities: no data above 20 MeV in some libraries — `options.missing_nuclide_data` (error | drop)
 - [ ] Optional: TENDL as a 20–200 MeV provider for B10/B11/Eu (JENDL/HE has no boron; B4C loses 80 % of its atoms above 20 MeV with `drop`)
-- [ ] Solver interface: confirm group order, negative transport-corrected diagonals and non-conserving production matrix
+- [x] Solver interface: confirm group order, negative transport-corrected diagonals and non-conserving production matrix — neutron-sim uses ascending groups and `M[from, to]`, accepts negative TC diagonals (reports the negative partial currents they cause) and the non-conserving ν-scatter matrix (balance includes net (n,xn) production)

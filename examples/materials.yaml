@@ -40,3 +40,9 @@ materials:
     thermal_scattering:
       - {tsl: H_in_H2O, applies_to: H, note: "bound-water approximation"}
     source: "PNNL-15870 Rev1, Concrete Ordinary; impurities assumed"
+
+  air:
+    density: {value: 0.001205, units: g/cm3}
+    fraction_type: weight
+    composition: {C: 0.000124, N: 0.755268, O: 0.231781, Ar: 0.012827}
+    source: "PNNL-15870 Rev1, Air (dry, near sea level); free gas, no thermal scattering law"
