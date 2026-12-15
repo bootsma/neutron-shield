@@ -52,7 +52,7 @@ def _result_summary(p: Problem, r) -> str:
         lines.append(f"{name:<28}{r.mesh.edges[f[k]]:>10.4g}{n_plus[k]:>14.4e}{n_minus[k]:>14.4e}")
     neg = int(r.negative_total_cells.sum())
     if neg:
-        lines.append(f"note: {neg} group-cells with negative total flux (see features/neutron-sim.md, step 4 report check)")
+        lines.append(f"note: {neg} group-cells with negative total flux (see REPORT.md, negative values check)")
     return "\n".join(lines)
 
 
@@ -82,7 +82,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"neutron-sim: {e}", file=sys.stderr)
         return 3
     print(_result_summary(problem, result))
-    print("(output files: not written yet, implementation step 4)")
+    from .outputs import negative_values, write_outputs
+
+    out = args.output or Path("sim_out") / args.simulation.stem
+    files = write_outputs(problem, result, out)
+    print(f"wrote {len(files)} files to {out}/ (see REPORT.md)")
+    warn = [n for n in negative_values(problem, result) if n.warn]
+    if warn:
+        causes = ", ".join(sorted({n.cause for n in warn}))
+        print(f"WARNING: {len(warn)} significant negative value(s) in the outputs ({causes}); "
+              "see 'Negative values check' in REPORT.md", file=sys.stderr)
     return 0
 
 

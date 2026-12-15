@@ -90,7 +90,7 @@ class MultigroupResult:
     @property
     def phi_face(self) -> np.ndarray:
         """(G, n_faces) scalar flux at faces; the uncollided part is S e^-tau / (4 pi r^2) (inf at r = 0)."""
-        with np.errstate(divide="ignore"):
+        with np.errstate(divide="ignore", invalid="ignore"):
             return self.crossing_unc / self.mesh.areas + self.phi_face_col
 
     @property

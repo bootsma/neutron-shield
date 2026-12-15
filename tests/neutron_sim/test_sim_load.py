@@ -109,7 +109,7 @@ def test_cli(xs_dir, write_sim, capsys):
     assert main([str(write_sim()), "-d", str(xs_dir / "none")]) == 1
     err = capsys.readouterr().err
     assert "2 input error(s), nothing computed" in err and "mat_b" in err
-    assert main([str(write_sim()), "-d", str(xs_dir)]) == 0
+    assert main([str(write_sim()), "-d", str(xs_dir), "-o", str(xs_dir.parent / "out")]) == 0
     out = capsys.readouterr().out
     assert "relative error" in out and "mat_b" in out and "N+ (out)" in out
 

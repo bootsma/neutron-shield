@@ -7,3 +7,4 @@ dist/
 xs_out/
 xs_1gev/
 *:Zone.Identifier
+sim_out/

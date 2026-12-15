@@ -231,3 +231,21 @@ G×G, Σ_tr > 0; spectrum entirely inside [E_min, E_max] of the groups; thicknes
     balance 2.1e-7; xs_out 100 groups 38 s, balance 5.5e-7. No negative total flux.
     N+ = 0.306 after the water, 3.8e-4 leaves the concrete; N− = 0.17 at the water/concrete
     interface (backscatter from the concrete, relevant to the restart approximation).
+- 2026-12-15 — Step 3 committed (6780970). Step 4 done (not committed): `outputs.py`
+  (`source_after_<k>_<layer>.yaml`, `results.h5`, `layer_flux.csv`, `interfaces.csv`, `REPORT.md`),
+  CLI writes them to `-o` (default `sim_out/<stem>/`), `tests/neutron_sim/test_sim_outputs.py`.
+  - Restart files: `{source: {...}, metadata: {...}}`, spectrum = N+ per group at r_k in group
+    edges (rebins exactly). Negative N+ entries can't be a source: set to 0 in the restart file only,
+    listed in its metadata and in the report (the user decision "no clipping" covers the data files).
+  - **Finding: under transport correction the partial currents N+/N− of a group with a negative
+    TC diagonal can be negative.** The collided flux of such a group is a negative correction; only
+    the scalar flux and the net crossing N+ − N− are meaningful. This does not change with the
+    mesh (4-group test material: N− = −0.049 at τ_max 1 and 0.2). The negative-values check
+    attributes these to "transport correction" (no finer-mesh advice). Real data
+    (polyethylene 20 cm + concrete 50 cm + water 20 cm, 14.1 MeV line, xs_1gev): one such value,
+    N− in the source group at the concrete/water interface, 4 % of that row.
+  - Restart vs full run (sign as expected where TC artifacts are small): example water/concrete
+    +6 %; polyethylene/concrete/water +2.3 % (after layer 1), +12.7 % (after layer 2). With the
+    extreme synthetic TC the restart came out 14 % *lower*, so the sign test runs without TC.
+    Open point for step 5: the restart source uses N+, which carries the TC partial-current
+    artifact in groups with negative TC diagonals.
