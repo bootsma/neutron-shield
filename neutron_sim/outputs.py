@@ -7,6 +7,9 @@
 - results.h5: mesh, per-cell flux, layer-average flux, interface flux / N+ / N-, balance,
   convergence; inputs and material hashes as attributes.
 - layer_flux.csv, interfaces.csv: long format, one row per (layer or interface, group).
+- inputs/: copy of the simulation YAML (verbatim), the restart source file it names (if any), and
+  layer_materials.yaml (definition, density and weight fractions of each layer's material, from the
+  xsgen files), so the folder documents its own source and geometry (used by sim_vis).
 - REPORT.md: inputs, data provenance, mesh, convergence, balance, per-layer table, negative-value
   check, restart approximation.
 
@@ -23,13 +26,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import h5py
 import numpy as np
 from ruamel.yaml import YAML
 
 from . import __version__
 from .load import Problem
 from .multigroup import MultigroupResult
-from .xsdata import provenance_summary
+from .xsdata import _attr, provenance_summary
 
 NEGATIVE_WARN_RTOL = 1e-6  # negative values above this fraction of the row maximum: warning
 
@@ -391,17 +395,48 @@ def report_text(problem: Problem, r: MultigroupResult, files: list[Path]) -> str
                      f"{nmi.sum() / npl.sum():.3f}" if npl.sum() > 0 else "—", clipped or ""])
     lines += _table(["file", "N+ total", "N−/N+", "negative N+ set to 0"], rows) + [""]
 
-    lines += ["## Files", ""] + [f"- `{p.name}`" for p in files] + ["",
+    lines += ["## Files", ""] + [f"- `{p.parent.name + '/' if p.parent.name == 'inputs' else ''}{p.name}`" for p in files] + ["",
               "Flux units: cm⁻² per source unit (fluence for a count source, flux density for n/s). "
               "Groups ascending in energy. All values as computed (no clipping), except negative N+ entries "
               "in the restart sources, which are set to 0 there and listed above.", ""]
     return "\n".join(lines)
 
 
+def write_inputs(problem: Problem, out: Path) -> list[Path]:
+    """Copy the source and geometry inputs to <out>/inputs/ (see module docstring)."""
+    d = Path(out) / "inputs"
+    d.mkdir(parents=True, exist_ok=True)
+    files = [d / problem.yaml_path.name]
+    files[0].write_text(problem.yaml_text)
+    if problem.source_file is not None:
+        files.append(d / problem.source_file.name)
+        files[-1].write_text(problem.source_file.read_text())
+    mats = {}
+    for name in dict.fromkeys(_names(problem)):
+        mat = problem.materials[name]
+        entry = {"xs_file": str(mat.path), "sha256": mat.sha256}
+        with h5py.File(mat.path, "r") as f:
+            for key in ("material_definition", "weight_fractions"):
+                if key in f.attrs:
+                    entry[key] = json.loads(_attr(f.attrs[key]))
+            if "density_g_cm3" in f.attrs:
+                entry["density_g_cm3"] = float(f.attrs["density_g_cm3"])
+        mats[name] = entry
+    files.append(d / "layer_materials.yaml")
+    yaml = YAML()
+    yaml.default_flow_style = None
+    buf = io.StringIO()
+    yaml.dump(mats, buf)
+    files[-1].write_text("# Materials of the simulation layers, copied from the xsgen files by neutron-sim\n"
+                         + buf.getvalue())
+    return files
+
+
 def write_outputs(problem: Problem, r: MultigroupResult, out: Path) -> list[Path]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    files = write_restart_sources(problem, r, out)
+    files = write_inputs(problem, out)
+    files += write_restart_sources(problem, r, out)
     files.append(write_hdf5(problem, r, out / "results.h5"))
     files += write_csvs(problem, r, out)
     report = out / "REPORT.md"

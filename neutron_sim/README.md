@@ -69,6 +69,9 @@ rebinned onto the data groups. Units of the results follow the source: a count g
 | `layer_flux.csv` | volume-average flux per layer and group |
 | `interfaces.csv` | N+ / N- (neutrons crossing outward / inward) and flux at each layer's outer radius, per group |
 | `source_after_<k>_<layer>.yaml` | restart source: N+ at the outer radius of layer k |
+| `inputs/` | copy of the simulation YAML, the restart source it names (if any), and `layer_materials.yaml` (definition, density, weight fractions of each layer's material) |
+
+Figures: `python -m sim_vis output <run folder>` (see `sim_vis/README.md`).
 
 All quantities are per source unit. A restart file used as `source:` with the remaining layers
 restarts the outward-crossing neutrons from a point inside a void cavity of radius r_k. This is

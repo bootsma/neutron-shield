@@ -9,8 +9,11 @@ description = "Multigroup neutron cross-section generator for 1D spherical shiel
 requires-python = ">=3.11"
 dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc", "pint", "scipy", "numba"]
 
+[project.optional-dependencies]
+vis = ["matplotlib>=3.7"]  # sim_vis figures
+
 [tool.setuptools.packages.find]
-include = ["xsgen*", "neutron_sim*"]
+include = ["xsgen*", "neutron_sim*", "sim_vis*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -24,3 +27,4 @@ markers = [
 [project.scripts]
 xsgen = "xsgen.__main__:main"
 neutron-sim = "neutron_sim.__main__:main"
+sim-vis = "sim_vis.__main__:main"

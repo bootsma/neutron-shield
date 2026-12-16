@@ -39,10 +39,13 @@ def run3(tmp_path, request):
 
 def test_files_written(run3):
     p, r, out, files, *_ = run3
-    names = sorted(f.name for f in files)
+    names = sorted(f.name for f in files if f.parent == out)
     assert names == sorted(["source_after_1_a.yaml", "source_after_2_b.yaml", "source_after_3_a.yaml",
                             "results.h5", "layer_flux.csv", "interfaces.csv", "REPORT.md"])
-    assert all(f.parent == out and f.stat().st_size > 0 for f in files)
+    inputs = sorted(f.name for f in files if f.parent == out / "inputs")
+    assert inputs == sorted([p.yaml_path.name, "layer_materials.yaml"])
+    assert (out / "inputs" / p.yaml_path.name).read_text() == p.yaml_text
+    assert all(f.stat().st_size > 0 for f in files)
 
 
 def test_hdf5_contents(run3):
