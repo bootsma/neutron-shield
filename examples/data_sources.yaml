@@ -1,0 +1,20 @@
+# Nuclear data providers for xsgen (schema: xs_material_database_design.md §5)
+# Install the library with scripts/download_nuclear_data.sh
+#
+# Path params (names ending in path/_dir/_xml/_file) accept ${VAR}, ${VAR:-default} and ~,
+# and relative paths are resolved against this file's directory. Set NUCLEAR_DATA_DIR to
+# use a library elsewhere (another disk, a network share); the default is a nuclear_data
+# folder next to the repository (../../nuclear_data from this file).
+providers:
+  - name: endf8
+    type: openmc_hdf5
+    energy_range: [1.0e-5, 2.0e7]     # eV, [emin, emax)
+    params:
+      cross_sections_xml: ${NUCLEAR_DATA_DIR:-../../nuclear_data}/endfb-viii.0-hdf5/cross_sections.xml
+      temperature_interp: nearest
+  # 20 MeV - 1 GeV: see data_sources_1gev.yaml (adds JENDL/HE-2007, design §11 step 8)
+
+options:
+  allow_free_gas_fallback: false
+  boundary_blend: none
+  missing_nuclide_data: error       # or drop: see data_sources_1gev.yaml and xsgen/README.md

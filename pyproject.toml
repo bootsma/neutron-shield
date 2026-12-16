@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xsgen"
+version = "0.1.0"
+description = "Multigroup neutron cross-section generator for 1D spherical shielding calculations"
+requires-python = ">=3.11"
+dependencies = ["numpy", "h5py", "pydantic>=2", "ruamel.yaml", "openmc", "pint", "scipy", "numba"]
+
+[project.optional-dependencies]
+vis = ["matplotlib>=3.7"]  # sim_vis figures
+
+[tool.setuptools.packages.find]
+include = ["xsgen*", "neutron_sim*", "sim_vis*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-m 'not openmc and not slow'"
+markers = [
+    "openmc: OpenMC Monte Carlo reference comparisons (minutes; run with: pytest -m openmc)",
+    "slow: long deterministic checks on real data (about a minute; run with: pytest -m slow)",
+]
+
+[project.scripts]
+xsgen = "xsgen.__main__:main"
+neutron-sim = "neutron_sim.__main__:main"
+sim-vis = "sim_vis.__main__:main"

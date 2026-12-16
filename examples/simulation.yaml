@@ -1,0 +1,16 @@
+# neutron-sim example: point source in the centre, water then concrete (features/neutron-sim.md)
+# Run: neutron-sim examples/simulation.yaml -d xs_1gev
+source:
+  energy_units: MeV
+  energy_edges: [1, 2, 5, 14.1]   # bins; or `energies: [...]` for discrete lines
+  spectrum: [0.2, 0.3, 0.5]       # intensity per bin (not per MeV); here per source neutron
+  radius: 0                       # void cavity around the source
+  radius_units: cm
+geometry:                         # from the centre outward; name = <data_dir>/<name>.h5
+  - {name: water, thickness: 30, units: cm}
+  - {name: concrete_ordinary, thickness: 1, units: m}
+settings:                         # all optional (defaults shown)
+  angular_order: 16
+  transport_correction: true
+  max_cell_optical_thickness: 1.0
+  tolerance: 1.0e-8
