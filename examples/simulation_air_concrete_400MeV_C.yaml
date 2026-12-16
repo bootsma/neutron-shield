@@ -1,0 +1,17 @@
+# neutron-sim example: point source in the centre, water then concrete (features/neutron-sim.md)
+# The source is an estimate of spectrum for 400 MeV/u Carbon ion incident on C
+# Run: neutron-sim examples/simulation.yaml -d xs_1gev
+source:
+  energy_units: MeV
+  energy_edges: [0.1, 1, 5, 10, 20, 50, 100, 200, 300, 400, 600, 800, 1000]   # bins; or `energies: [...]` for discrete lines
+  spectrum: [0.08, 0.12, 0.09, 0.09, 0.11, 0.12, 0.13, 0.10, 0.07, 0.05, 0.03, 0.01]       # intensity per bin (not per MeV); here per source neutron
+  radius: 0                       # void cavity around the source
+  radius_units: cm
+geometry:                         # from the centre outward; name = <data_dir>/<name>.h5
+  - {name: air, thickness: 10, units: m}
+  - {name: concrete_ordinary, thickness: 3, units: m}
+settings:                         # all optional (defaults shown)
+  angular_order: 16
+  transport_correction: true
+  max_cell_optical_thickness: 1.0
+  tolerance: 1.0e-8
